@@ -141,7 +141,7 @@ function handleError(error, vnode, renderChild) {
  * @param {(child: any, parent: VNode) => string} renderChild
  */
 function renderFallback(boundary, renderChild) {
-	const mask = boundary[COMPONENT] && boundary[COMPONENT][MASK];
+	const mask = boundary[COMPONENT][MASK];
 	const parent = mask
 		? // h() would shift the ids of later vnodes
 			{ type: Fragment, props: {}, [PARENT]: boundary[PARENT], [MASK]: mask }
@@ -160,8 +160,7 @@ function retryPending(pending) {
 	const renderer = pending.renderer;
 	if (!renderer) return;
 	const vnode = pending.vnode;
-	// Restart useId numbering to match the client
-	const mask = vnode[COMPONENT] && vnode[COMPONENT][MASK];
+	const mask = vnode[COMPONENT][MASK];
 	if (mask) mask[1] = 0;
 	let child;
 	try {
