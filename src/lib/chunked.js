@@ -1,3 +1,4 @@
+import { Fragment } from 'preact';
 import { renderToString } from '../index.js';
 import { COMPONENT, MASK, PARENT } from './constants.js';
 import { Deferred } from './util.js';
@@ -102,7 +103,7 @@ function handleError(error, vnode, renderChild) {
 	// client, the same goes for anything that suspends after an abort.
 	if (!suspended || (this.abortSignal && this.abortSignal.aborted)) {
 		if (!recoverable && !suspended) this.reportError(error);
-		return `<!--$s!-->${renderChild(vnode.props.fallback, vnode[PARENT])}<!--/$s-->`;
+		return `<!--$s!-->${renderFallback(vnode, renderChild)}<!--/$s-->`;
 	}
 
 	const completion = new Deferred();
@@ -129,7 +130,22 @@ function handleError(error, vnode, renderChild) {
 
 	// The closing marker carries the id, so the island finds it without
 	// counting nested ranges
-	return `<!--$s?${pending.id}-->${renderChild(vnode.props.fallback, vnode[PARENT])}<!--/$s?${pending.id}-->`;
+	return `<!--$s?${pending.id}-->${renderFallback(vnode, renderChild)}<!--/$s?${pending.id}-->`;
+}
+
+/**
+ * Errors in a fallback belong to the boundary's parent, but like on the client
+ * its ids come from the boundary, so they don't shift the ids after it.
+ * @param {VNode} boundary
+ * @param {(child: any, parent: VNode) => string} renderChild
+ */
+function renderFallback(boundary, renderChild) {
+	const mask = boundary[COMPONENT] && boundary[COMPONENT][MASK];
+	const parent = mask
+		? // h() would shift the ids of later vnodes
+			{ type: Fragment, props: {}, [PARENT]: boundary[PARENT], [MASK]: mask }
+		: boundary[PARENT];
+	return renderChild(boundary.props.fallback, parent);
 }
 
 /** Retry the boundary once the promise settles */
