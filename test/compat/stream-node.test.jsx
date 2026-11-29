@@ -9,7 +9,7 @@ import {
 } from '../../src/lib/client';
 import { renderToPipeableStream } from '../../src/stream-node';
 import { Deferred } from '../../src/lib/util';
-import { createSuspender, pendingRange } from '../utils';
+import { createSuspender, normalizeIds, pendingRange } from '../utils';
 
 function streamToString(stream) {
 	const decoder = new TextDecoder();
@@ -18,7 +18,7 @@ function streamToString(stream) {
 		chunks.push(decoder.decode(chunk));
 	});
 	stream.on('error', (err) => def.reject(err));
-	stream.on('end', () => def.resolve(chunks));
+	stream.on('end', () => def.resolve(normalizeIds(chunks)));
 	const chunks = [];
 	return def;
 }
@@ -274,7 +274,7 @@ describe('renderToPipeableStream', () => {
 		await new Promise((r) => setTimeout(r, 10));
 
 		expect(flushed).to.have.length(2);
-		expect(flushed[1]).to.contain(createSubtree('0', 'first'));
+		expect(normalizeIds(flushed)[1]).to.contain(createSubtree('0', 'first'));
 
 		second.suspended.resolve();
 		await sink.promise;

@@ -452,3 +452,21 @@ export const htmlAttributes = {
 	itemID: 'itemid',
 	itemRef: 'itemref'
 };
+
+/**
+ * Renumber the boundary ids in streamed output to 0, 1, 2... in order of first
+ * appearance, since the real ids come from vnode ids and vary between runs.
+ * @param {string | string[]} value
+ * @returns {string | string[]}
+ */
+export function normalizeIds(value) {
+	const ids = new Map();
+	const re =
+		/(\$s\?|data-target="|<\?start name="|<template for="|data-p=")(\w+)/g;
+	const fix = (str) =>
+		str.replace(re, (_, prefix, id) => {
+			if (!ids.has(id)) ids.set(id, ids.size);
+			return prefix + ids.get(id);
+		});
+	return Array.isArray(value) ? value.map(fix) : fix(value);
+}

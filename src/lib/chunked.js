@@ -28,7 +28,6 @@ export async function renderToChunks(
 		onError: handleError,
 		reportError: onError || console.error,
 		suspended: [],
-		id: 0,
 		nonce
 	};
 
@@ -108,8 +107,7 @@ function handleError(error, vnode, renderChild) {
 
 	const completion = new Deferred();
 	const pending = {
-		// Short ids: each is written four times
-		id: (this.id++).toString(36),
+		id: vnode.__v,
 		vnode,
 		renderer: this,
 		renderChild,
