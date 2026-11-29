@@ -16,19 +16,6 @@ import { encodeEntities } from './util.js';
 // 				markers.set(n.data, n);
 // 			}
 // 		};
-// 	// when the response ends, ranges still pending go to the client
-// 	d.addEventListener("DOMContentLoaded", () => {
-// 		scan(comments);
-// 		// ranges whose content never arrived go to the client
-// 		markers.forEach((m) => {
-// 			if (m.data[2] == "?") {
-// 				m.data = "$s!";
-// 				if (m.__w) {
-// 					m.__w();
-// 				}
-// 			}
-// 		});
-// 	});
 // 	// each chunk is <template for="id">..</template><script data-p="id">$PRS()</script>:
 // 	// the same script text everywhere, so one CSP hash covers it. Native DPU
 // 	// streams the template into the range, otherwise $PRS patches it. data-x
@@ -90,7 +77,7 @@ import { encodeEntities } from './util.js';
 
 // To modify the INIT_SCRIPT, uncomment the above code, modify it, and minify it
 // (`esbuild --minify --target=es2017` or https://try.terser.org/).
-const INIT_SCRIPT = `(n=>{let i,r,o=new Map,d=n.createNodeIterator(n,128),l=(a,s,t)=>{for(;(t=a.nextNode())&&t!=s;)o.set(t.data,t)};n.addEventListener("DOMContentLoaded",()=>{l(d),o.forEach(a=>{a.data[2]=="?"&&(a.data="$s!",a.__w&&a.__w())})}),window.$PRS=(a=n.currentScript,s=a.dataset.p)=>{let t=a.previousElementSibling,e;for(t&&!t.matches('template[for="'+s+'"]')&&(t=null),l(d),i=o.get("$s?"+s),r=o.get("/$s?"+s),e=r&&i;e&&e!=r;e=e.nextSibling);if(e&&i.data=="$s?"+s){if(e=i.nextSibling,"x"in a.dataset||!t&&(e.nodeType==7||/^[?]start/.test(e.data)))i.data="$s!";else{if(t){for(;(e=i.nextSibling)!=r;)e.remove();r.before(t.content)}"s"in a.dataset&&(e=i.nextElementSibling).replaceWith(...e.childNodes),e=n.createTreeWalker(n,128),e.currentNode=i,l(e,r),i.data="$s="}i.__w&&i.__w()}t&&t.remove(),a.remove()}})(document);`;
+const INIT_SCRIPT = `(s=>{let a,n,l=new Map,f=s.createNodeIterator(s,128),o=(i,r,t)=>{for(;(t=i.nextNode())&&t!=r;)l.set(t.data,t)};window.$PRS=(i=s.currentScript,r=i.dataset.p)=>{let t=i.previousElementSibling,e;for(t&&!t.matches('template[for="'+r+'"]')&&(t=null),o(f),a=l.get("$s?"+r),n=l.get("/$s?"+r),e=n&&a;e&&e!=n;e=e.nextSibling);if(e&&a.data=="$s?"+r){if(e=a.nextSibling,"x"in i.dataset||!t&&(e.nodeType==7||/^[?]start/.test(e.data)))a.data="$s!";else{if(t){for(;(e=a.nextSibling)!=n;)e.remove();n.before(t.content)}"s"in i.dataset&&(e=a.nextElementSibling).replaceWith(...e.childNodes),e=s.createTreeWalker(s,128),e.currentNode=a,o(e,n),a.data="$s="}a.__w&&a.__w()}t&&t.remove(),i.remove()}})(document);`;
 
 /**
  * @param {string} nonce

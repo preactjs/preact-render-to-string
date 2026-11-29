@@ -54,7 +54,7 @@ describe('renderToChunks', () => {
 		]);
 	});
 
-	it('should wrap a boundary in svg or math in that element, unless the parent is back in HTML', async () => {
+	it('should wrap a boundary in svg or math in that element, unless the parent is back in HTML (foreignObject, HTML annotation-xml)', async () => {
 		const { Suspender, suspended } = createSuspender();
 
 		const result = [];
@@ -80,6 +80,22 @@ describe('renderToChunks', () => {
 							<mi>x</mi>
 						</Suspender>
 					</Suspense>
+					<semantics>
+						<annotation-xml encoding="MathML-Content">
+							<Suspense fallback={null}>
+								<Suspender>
+									<ci>x</ci>
+								</Suspender>
+							</Suspense>
+						</annotation-xml>
+						<annotation-xml encoding="text/html">
+							<Suspense fallback={null}>
+								<Suspender>
+									<b>x</b>
+								</Suspender>
+							</Suspense>
+						</annotation-xml>
+					</semantics>
 				</math>
 			</div>,
 			{ onWrite: (s) => result.push(s) }
@@ -91,7 +107,9 @@ describe('renderToChunks', () => {
 		expect(result.slice(2)).to.deep.equal([
 			createSubtree('0', '<path></path>', '', 'svg'),
 			createSubtree('1', '<p>html</p>'),
-			createSubtree('2', '<mi>x</mi>', '', 'math')
+			createSubtree('2', '<mi>x</mi>', '', 'math'),
+			createSubtree('3', '<ci>x</ci>', '', 'math'),
+			createSubtree('4', '<b>x</b>')
 		]);
 	});
 

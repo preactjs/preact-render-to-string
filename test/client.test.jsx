@@ -133,7 +133,6 @@ describe('createInitScript', () => {
 		const html = createInitScript();
 		expect(html.startsWith('<script>')).toBe(true);
 		expect(html).toContain('window.$PRS=');
-		expect(html).toContain('DOMContentLoaded');
 		expect(html).toContain('})(document)');
 		expect(html).not.toContain('MutationObserver');
 		expect(html.endsWith('</script>')).toBe(true);
@@ -322,46 +321,19 @@ describe('inline init script', () => {
 		expect(document.body.innerHTML).toBe('<div></div>');
 	});
 
-	it('should remove unmounted ranges on DOMContentLoaded', () => {
+	it('should leave pending ranges to hydration on DOMContentLoaded', () => {
 		const { window, document } = createDom(
 			`<div>${range('1', 'a')}${range('2', 'b')}</div>`
 		);
-		findComment(document, '$s?1').__w = 0;
-		const waiting = findComment(document, '$s?2');
-		waiting.__w = () => {};
-
-		document.dispatchEvent(new window.Event('DOMContentLoaded'));
-
-		expect(document.body.innerHTML).toContain(
-			parsed(range('2', 'b')).slice(10)
-		);
-		expect(findComment(document, '$s?1')).toBe(null);
-	});
-
-	it('should hand every range still pending to the client on DOMContentLoaded', () => {
-		const { window, document } = createDom(
-			`<div>${range('1', 'a')}${range('2', 'b')}</div>`
-		);
-		const waiting = findComment(document, '$s?1');
 		let woken = 0;
-		waiting.__w = () => woken++;
-
-		document.dispatchEvent(new window.Event('DOMContentLoaded'));
-
-		expect(waiting.data).toBe('$s!');
-		expect(woken).toBe(1);
-		// no boundary waits on this one: hydration renders it on the client
-		expect(findComment(document, '$s!')).not.toBe(null);
-		expect(findComment(document, '$s?2')).toBe(null);
-	});
-
-	it('should not remove a pending range on DOMContentLoaded', () => {
-		const { window, document } = createDom(`<div>${range('1')}</div>`);
+		findComment(document, '$s?1').__w = () => woken++;
 		const before = document.body.innerHTML;
 
 		document.dispatchEvent(new window.Event('DOMContentLoaded'));
 
-		expect(document.body.innerHTML).toBe(before.replace('$s?1', '$s!'));
+		// the loaded document ends the wait in hydration
+		expect(document.body.innerHTML).toBe(before);
+		expect(woken).toBe(0);
 	});
 
 	it('should remove the template and the script when the markers are missing', () => {
