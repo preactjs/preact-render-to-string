@@ -6,18 +6,14 @@ import { encodeEntities } from './util.js';
 // ((d) => {
 // 	let s,
 // 		e,
-// 		// markers by their data; the first one in the document wins (reparsing a
-// 		// namespace recreates nested markers)
+// 		// markers by their data
 // 		markers = new Map(),
 // 		// one iterator over the document's comments, resumed on each call
 // 		comments = d.createNodeIterator(d, 128),
 // 		// index the comments that the iterator or walker `w` yields, until `end`
-// 		scan = (w, end, n, m) => {
+// 		scan = (w, end, n) => {
 // 			while ((n = w.nextNode()) && n != end) {
-// 				m = markers.get(n.data);
-// 				if (!m || !m.isConnected) {
-// 					markers.set(n.data, n);
-// 				}
+// 				markers.set(n.data, n);
 // 			}
 // 		};
 // 	// when the response ends, ranges still pending go to the client
@@ -94,7 +90,7 @@ import { encodeEntities } from './util.js';
 
 // To modify the INIT_SCRIPT, uncomment the above code, modify it, and minify it
 // (`esbuild --minify --target=es2017` or https://try.terser.org/).
-const INIT_SCRIPT = `(n=>{let i,r,o=new Map,d=n.createNodeIterator(n,128),l=(a,s,t,e)=>{for(;(t=a.nextNode())&&t!=s;)e=o.get(t.data),(!e||!e.isConnected)&&o.set(t.data,t)};n.addEventListener("DOMContentLoaded",()=>{l(d),o.forEach(a=>{a.data[2]=="?"&&(a.data="$s!",a.__w&&a.__w())})}),window.$PRS=(a=n.currentScript,s=a.dataset.p)=>{let t=a.previousElementSibling,e;for(t&&!t.matches('template[for="'+s+'"]')&&(t=null),l(d),i=o.get("$s?"+s),r=o.get("/$s?"+s),e=r&&i;e&&e!=r;e=e.nextSibling);if(e&&i.data=="$s?"+s){if(e=i.nextSibling,"x"in a.dataset||!t&&(e.nodeType==7||/^[?]start/.test(e.data)))i.data="$s!";else{if(t){for(;(e=i.nextSibling)!=r;)e.remove();r.before(t.content)}"s"in a.dataset&&(e=i.nextElementSibling).replaceWith(...e.childNodes),e=n.createTreeWalker(n,128),e.currentNode=i,l(e,r),i.data="$s="}i.__w&&i.__w()}t&&t.remove(),a.remove()}})(document);`;
+const INIT_SCRIPT = `(n=>{let i,r,o=new Map,d=n.createNodeIterator(n,128),l=(a,s,t)=>{for(;(t=a.nextNode())&&t!=s;)o.set(t.data,t)};n.addEventListener("DOMContentLoaded",()=>{l(d),o.forEach(a=>{a.data[2]=="?"&&(a.data="$s!",a.__w&&a.__w())})}),window.$PRS=(a=n.currentScript,s=a.dataset.p)=>{let t=a.previousElementSibling,e;for(t&&!t.matches('template[for="'+s+'"]')&&(t=null),l(d),i=o.get("$s?"+s),r=o.get("/$s?"+s),e=r&&i;e&&e!=r;e=e.nextSibling);if(e&&i.data=="$s?"+s){if(e=i.nextSibling,"x"in a.dataset||!t&&(e.nodeType==7||/^[?]start/.test(e.data)))i.data="$s!";else{if(t){for(;(e=i.nextSibling)!=r;)e.remove();r.before(t.content)}"s"in a.dataset&&(e=i.nextElementSibling).replaceWith(...e.childNodes),e=n.createTreeWalker(n,128),e.currentNode=i,l(e,r),i.data="$s="}i.__w&&i.__w()}t&&t.remove(),a.remove()}})(document);`;
 
 /**
  * @param {string} nonce
