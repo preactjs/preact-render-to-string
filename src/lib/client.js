@@ -38,7 +38,7 @@ import { encodeEntities } from './util.js';
 // 			s.remove();
 // 		},
 // 		// Move an island's content into the range of its boundary
-// 		patch = (c, id, n, l) => {
+// 		patch = (c, id, n) => {
 // 			id = c.dataset.target;
 // 			// index the markers parsed since the last patch
 // 			scan(comments);
@@ -55,18 +55,13 @@ import { encodeEntities } from './util.js';
 // 						while ((n = s.nextSibling) != e) {
 // 							n.remove();
 // 						}
+// 						// svg and math content comes wrapped in an element of its namespace
+// 						// (data-s), so the parser gave it the right one
+// 						if ("s" in c.dataset) {
+// 							(n = c.firstChild).replaceWith(...n.childNodes);
+// 						}
 // 						while ((n = c.firstChild)) {
 // 							e.before(n);
-// 						}
-// 						// reparse content below svg/math in its namespace, restoring the <image>
-// 						// tags the HTML parser turned into <img>
-// 						if (s.parentNode.closest("svg,math")) {
-// 							for (n = s.nextSibling; n != e; n = l) {
-// 								l = n.nextSibling;
-// 								if (n.nodeType == 1) {
-// 									n.outerHTML = n.outerHTML.replace(/<img([^>]*)>/g, "<image$1/>");
-// 								}
-// 							}
 // 						}
 // 						// index the nested markers that arrived with the content (a TreeWalker
 // 						// isn't tracked by the document like a NodeIterator)
@@ -130,7 +125,7 @@ import { encodeEntities } from './util.js';
 
 // To modify the INIT_SCRIPT, uncomment the above code, modify it, and minify it
 // (`esbuild --minify --target=es2017` or https://try.terser.org/).
-const INIT_SCRIPT = `(o=>{if(customElements.get("preact-island"))return;let i,r,l=new Map,n=o.createNodeIterator(o,128),d=(t,a,e,s)=>{for(;(e=t.nextNode())&&e!=a;)s=l.get(e.data),(!s||!s.isConnected)&&l.set(e.data,e)},f=(t,a,e)=>{for(e=(a=t&&l.get("/"+t.data))&&t;e&&e!=a;e=e.nextSibling);return e},c=(t,a,e)=>{for(;(e=t.nextSibling)!=a;)e.remove();a.remove(),t.remove()},g=(t,a,e,s)=>{if(a=t.dataset.target,d(n),i=l.get("$s?"+a),r=f(i)){if(i.__w===0)c(i,r);else if(i.data=="$s?"+a){if("x"in t.dataset)i.data="$s!";else{for(;(e=i.nextSibling)!=r;)e.remove();for(;e=t.firstChild;)r.before(e);if(i.parentNode.closest("svg,math"))for(e=i.nextSibling;e!=r;e=s)s=e.nextSibling,e.nodeType==1&&(e.outerHTML=e.outerHTML.replace(/<img([^>]*)>/g,"<image$1/>"));e=o.createTreeWalker(o,128),e.currentNode=i,d(e,r),i.data="$s="}i.__w&&i.__w()}}(e=t.nextSibling)&&e.nodeType==8&&!e.data&&e.remove(),t.remove()};o.addEventListener("DOMContentLoaded",()=>{o.querySelectorAll("preact-island").forEach(t=>{t.nextSibling||(t.dataset.x=""),g(t)}),d(n),l.forEach(t=>{t.__w===0?(r=f(t))&&c(t,r):t.__w&&t.data[2]=="?"&&(t.data="$s!",t.__w())})}),customElements.define("preact-island",class extends HTMLElement{connectedCallback(){let t=this,a=new MutationObserver(()=>{t.nextSibling&&(a.disconnect(),g(t))});a.observe(t.parentNode,{childList:!0})}})})(document);`;
+const INIT_SCRIPT = `(s=>{if(customElements.get("preact-island"))return;let i,r,l=new Map,n=s.createNodeIterator(s,128),d=(e,a,t,o)=>{for(;(t=e.nextNode())&&t!=a;)o=l.get(t.data),(!o||!o.isConnected)&&l.set(t.data,t)},f=(e,a,t)=>{for(t=(a=e&&l.get("/"+e.data))&&e;t&&t!=a;t=t.nextSibling);return t},c=(e,a,t)=>{for(;(t=e.nextSibling)!=a;)t.remove();a.remove(),e.remove()},h=(e,a,t)=>{if(a=e.dataset.target,d(n),i=l.get("$s?"+a),r=f(i)){if(i.__w===0)c(i,r);else if(i.data=="$s?"+a){if("x"in e.dataset)i.data="$s!";else{for(;(t=i.nextSibling)!=r;)t.remove();for(("s"in e.dataset)&&(t=e.firstChild).replaceWith(...t.childNodes);t=e.firstChild;)r.before(t);t=s.createTreeWalker(s,128),t.currentNode=i,d(t,r),i.data="$s="}i.__w&&i.__w()}}(t=e.nextSibling)&&t.nodeType==8&&!t.data&&t.remove(),e.remove()};s.addEventListener("DOMContentLoaded",()=>{s.querySelectorAll("preact-island").forEach(e=>{e.nextSibling||(e.dataset.x=""),h(e)}),d(n),l.forEach(e=>{e.__w===0?(r=f(e))&&c(e,r):e.__w&&e.data[2]=="?"&&(e.data="$s!",e.__w())})}),customElements.define("preact-island",class extends HTMLElement{connectedCallback(){let e=this,a=new MutationObserver(()=>{e.nextSibling&&(a.disconnect(),h(e))});a.observe(e.parentNode,{childList:!0})}})})(document);`;
 
 /**
  * @param {string} nonce
@@ -142,12 +137,15 @@ export function createInitScript(nonce) {
 
 /**
  * The island moves this into the `$s?id` range once the comment after it arrives.
+ * Content for an svg or math parent is wrapped in that element, so the parser
+ * gives it that namespace.
  * @param {string} id
  * @param {string} content
+ * @param {string} [ns] `svg` or `math`
  * @returns {string}
  */
-export function createSubtree(id, content) {
-	return `<preact-island hidden data-target="${id}">${content}</preact-island><!---->`;
+export function createSubtree(id, content, ns) {
+	return `<preact-island hidden data-target="${id}"${ns ? ` data-s><${ns}>${content}</${ns}>` : `>${content}`}</preact-island><!---->`;
 }
 
 /**

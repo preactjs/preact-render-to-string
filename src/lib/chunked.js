@@ -178,7 +178,23 @@ function retryPending(pending) {
 		// Suspended again: wait
 		return waitFor(pending, error);
 	}
-	renderer.onWrite(createSubtree(pending.id, child));
+	renderer.onWrite(createSubtree(pending.id, child, namespace(vnode)));
+}
+
+/**
+ * The namespace the parser puts a boundary's content in: `svg`, `math`, or
+ * empty for HTML (also below an element that switches back to HTML).
+ * @param {VNode} vnode
+ * @returns {string}
+ */
+function namespace(vnode) {
+	while ((vnode = vnode[PARENT])) {
+		const type = vnode.type;
+		if (type == 'svg' || type == 'math') return type;
+		if (/^(foreignObject|desc|title|m[inos]|mtext|annotation-xml)$/.test(type))
+			return '';
+	}
+	return '';
 }
 
 function rejectPending(pending, error) {

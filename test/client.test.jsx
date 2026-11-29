@@ -91,9 +91,10 @@ async function follow(window) {
  * @param {Window} window
  * @param {string} id
  * @param {string} content
+ * @param {string} [ns]
  */
-async function streamChunk(window, id, content) {
-	await appendIsland(window, createSubtree(id, content));
+async function streamChunk(window, id, content, ns) {
+	await appendIsland(window, createSubtree(id, content, ns));
 	await follow(window);
 }
 
@@ -117,6 +118,15 @@ describe('createSubtree', () => {
 	it('should carry no nonce', () => {
 		expect(createSubtree('5', '')).not.toContain('nonce');
 	});
+
+	it('should wrap svg and math content in an element of its namespace', () => {
+		expect(createSubtree('5', '<path></path>', 'svg')).toBe(
+			'<preact-island hidden data-target="5" data-s><svg><path></path></svg></preact-island><!---->'
+		);
+		expect(createSubtree('5', '<mi>x</mi>', 'math')).toBe(
+			'<preact-island hidden data-target="5" data-s><math><mi>x</mi></math></preact-island><!---->'
+		);
+	});
 });
 
 describe('createClientRenderInstruction', () => {
@@ -138,7 +148,6 @@ describe('createInitScript', () => {
 		expect(html).toContain('customElements.define("preact-island"');
 		expect(html).toContain('MutationObserver');
 		expect(html).toContain('DOMContentLoaded');
-		expect(html).toContain('svg,math');
 		expect(html).toContain('})(document)');
 		expect(html.endsWith('</script>')).toBe(true);
 	});
@@ -585,8 +594,8 @@ describe('inline init script', () => {
 			`<svg>${range('1', '')}</svg><math>${range('2', '')}</math>`
 		);
 
-		await streamChunk(window, '1', '<path></path>');
-		await streamChunk(window, '2', '<mi>x</mi>');
+		await streamChunk(window, '1', '<path></path>', 'svg');
+		await streamChunk(window, '2', '<mi>x</mi>', 'math');
 
 		expect(document.querySelector('path').namespaceURI).toBe(SVG);
 		expect(document.querySelector('mi').namespaceURI).toBe(MATHML);
@@ -597,7 +606,7 @@ describe('inline init script', () => {
 			`<svg>${range('1', '')}</svg>`
 		);
 
-		await streamChunk(window, '1', '<image href="a.png"></image>');
+		await streamChunk(window, '1', '<image href="a.png"></image>', 'svg');
 
 		const image = document.querySelector('svg image');
 		expect(image).not.toBeNull();
@@ -611,8 +620,8 @@ describe('inline init script', () => {
 			`<svg>${range('1', '')}</svg>`
 		);
 
-		await streamChunk(window, '1', `<g>${range('2', '')}</g>`);
-		await streamChunk(window, '2', '<path></path>');
+		await streamChunk(window, '1', `<g>${range('2', '')}</g>`, 'svg');
+		await streamChunk(window, '2', '<path></path>', 'svg');
 
 		const path = document.querySelector('path');
 		expect(path.namespaceURI).toBe(SVG);
@@ -628,12 +637,26 @@ describe('inline init script', () => {
 		await streamChunk(
 			window,
 			'1',
-			'<foreignObject><div id="h">t</div></foreignObject>'
+			'<foreignObject><div id="h">t</div></foreignObject>',
+			'svg'
 		);
 
 		const inner = document.getElementById('h');
 		expect(inner.namespaceURI).toBe('http://www.w3.org/1999/xhtml');
 		expect(inner.textContent).toBe('t');
+	});
+
+	it('should keep nodes that end the namespace wrapper early', async () => {
+		const { window, document } = await createDom(
+			`<svg>${range('1', '')}</svg>`
+		);
+
+		await streamChunk(window, '1', '<path></path><div>a</div><b>b</b>', 'svg');
+
+		const svg = document.querySelector('svg');
+		expect(svg.querySelector('path').namespaceURI).toBe(SVG);
+		expect(svg.textContent).toBe('ab');
+		expect(svg.querySelectorAll('svg')).toHaveLength(0);
 	});
 
 	it('should not reparse unrelated svg elements', async () => {

@@ -51,6 +51,46 @@ describe('renderToChunks', () => {
 		]);
 	});
 
+	it('should wrap a boundary in svg or math in that element, unless the parent is back in HTML', async () => {
+		const { Suspender, suspended } = createSuspender();
+
+		const result = [];
+		const promise = renderToChunks(
+			<div>
+				<svg>
+					<Suspense fallback={null}>
+						<Suspender>
+							<path />
+						</Suspender>
+					</Suspense>
+					<foreignObject>
+						<Suspense fallback={null}>
+							<Suspender>
+								<p>html</p>
+							</Suspender>
+						</Suspense>
+					</foreignObject>
+				</svg>
+				<math>
+					<Suspense fallback={null}>
+						<Suspender>
+							<mi>x</mi>
+						</Suspender>
+					</Suspense>
+				</math>
+			</div>,
+			{ onWrite: (s) => result.push(s) }
+		);
+		suspended.resolve();
+		await promise;
+
+		expect(result.slice(2)).to.deep.equal([
+			createSubtree('0', '<path></path>', 'svg'),
+			createSubtree('1', '<p>html</p>'),
+			createSubtree('2', '<mi>x</mi>', 'math')
+		]);
+	});
+
 	it('should abort pending suspensions with AbortSignal', async () => {
 		const { Suspender, suspended } = createSuspender();
 
