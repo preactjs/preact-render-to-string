@@ -67,10 +67,11 @@ function findComment(document, data) {
  * @param {string} id
  * @param {{ x?: boolean }} [opts]
  */
-function runScript(window, id, { x } = {}) {
+function runScript(window, id, { x, s } = {}) {
 	const script = window.document.createElement('script');
 	script.dataset.p = id;
 	if (x) script.dataset.x = '';
+	if (s) script.dataset.s = '';
 	script.textContent = '$PRS()';
 	window.document.body.appendChild(script);
 }
@@ -80,19 +81,29 @@ function runScript(window, id, { x } = {}) {
  * @param {Window} window
  * @param {string} id
  * @param {string} content
+ * @param {string} [ns]
  */
-function streamChunk(window, id, content) {
+function streamChunk(window, id, content, ns) {
 	window.document.body.insertAdjacentHTML(
 		'beforeend',
-		createSubtree(id, content).replace(/<script.*$/, '')
+		createSubtree(id, content, '', ns).replace(/<script.*$/, '')
 	);
-	runScript(window, id);
+	runScript(window, id, { s: ns });
 }
 
 describe('createSubtree', () => {
 	it('should wrap content in a template with a for attribute followed by a $PRS call', () => {
 		expect(createSubtree('5', '<p>it works</p>')).toBe(
 			'<template for="5"><p>it works</p></template><script data-p="5">$PRS()</script>'
+		);
+	});
+
+	it('should wrap svg and math content in an element of its namespace', () => {
+		expect(createSubtree('5', '<path></path>', '', 'svg')).toBe(
+			'<template for="5"><svg><path></path></svg></template><script data-p="5" data-s>$PRS()</script>'
+		);
+		expect(createSubtree('5', '<mi>x</mi>', 'n', 'math')).toBe(
+			'<template for="5"><math><mi>x</mi></math></template><script data-p="5" data-s nonce="n">$PRS()</script>'
 		);
 	});
 
@@ -123,7 +134,6 @@ describe('createInitScript', () => {
 		expect(html.startsWith('<script>')).toBe(true);
 		expect(html).toContain('window.$PRS=');
 		expect(html).toContain('DOMContentLoaded');
-		expect(html).toContain('svg,math');
 		expect(html).toContain('})(document)');
 		expect(html).not.toContain('MutationObserver');
 		expect(html.endsWith('</script>')).toBe(true);
@@ -416,35 +426,50 @@ describe('inline init script', () => {
 			`<svg>${range('1', '')}</svg><math>${range('2', '')}</math>`
 		);
 
-		streamChunk(window, '1', '<path></path>');
-		streamChunk(window, '2', '<mi>x</mi>');
+		streamChunk(window, '1', '<path></path>', 'svg');
+		streamChunk(window, '2', '<mi>x</mi>', 'math');
 
 		expect(document.querySelector('path').namespaceURI).toBe(SVG);
 		expect(document.querySelector('mi').namespaceURI).toBe(MATHML);
 	});
 
-	it('should fix the namespace after the browser patched the range natively', () => {
+	it('should unwrap the namespace element after the browser patched the range natively', () => {
 		const { window, document } = createDom(
 			`<svg>${range('1', '<g></g>')}</svg>`
 		);
 		const start = findComment(document, '$s?1');
 		const end = findComment(document, '/$s?1');
 		while (start.nextSibling != end) start.nextSibling.remove();
-		// native patching leaves html namespace elements behind in the svg
-		end.before(document.createElement('rect'));
-		expect(document.querySelector('rect').namespaceURI).not.toBe(SVG);
+		// native patching streams the wrapper into the range
+		const wrapper = document.createElementNS(SVG, 'svg');
+		wrapper.append(document.createElementNS(SVG, 'rect'));
+		end.before(wrapper);
 
-		runScript(window, '1');
+		runScript(window, '1', { s: true });
 
-		expect(document.querySelector('rect').namespaceURI).toBe(SVG);
+		const rect = document.querySelector('rect');
+		expect(rect.namespaceURI).toBe(SVG);
+		expect(rect.previousSibling).toBe(start);
+		expect(document.querySelectorAll('svg')).toHaveLength(1);
 		expect(start.data).toBe('$s=');
+	});
+
+	it('should keep nodes that end the namespace wrapper early', () => {
+		const { window, document } = createDom(`<svg>${range('1', '')}</svg>`);
+
+		streamChunk(window, '1', '<path></path><div>a</div><b>b</b>', 'svg');
+
+		const svg = document.querySelector('svg');
+		expect(svg.querySelector('path').namespaceURI).toBe(SVG);
+		expect(svg.textContent).toBe('ab');
+		expect(svg.querySelectorAll('svg')).toHaveLength(0);
 	});
 
 	it('should patch a nested boundary in an svg after the outer one was reparsed', () => {
 		const { window, document } = createDom(`<svg>${range('1', '')}</svg>`);
 
-		streamChunk(window, '1', `<g>${range('2', '')}</g>`);
-		streamChunk(window, '2', '<path></path>');
+		streamChunk(window, '1', `<g>${range('2', '')}</g>`, 'svg');
+		streamChunk(window, '2', '<path></path>', 'svg');
 
 		const path = document.querySelector('path');
 		expect(path.namespaceURI).toBe(SVG);
@@ -458,7 +483,8 @@ describe('inline init script', () => {
 		streamChunk(
 			window,
 			'1',
-			'<foreignObject><div id="h">t</div></foreignObject>'
+			'<foreignObject><div id="h">t</div></foreignObject>',
+			'svg'
 		);
 
 		const inner = document.getElementById('h');
