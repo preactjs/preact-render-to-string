@@ -322,11 +322,14 @@ describe('inline init script', () => {
 		expect(start.data).toBe('$s!');
 	});
 
-	it('should drop the range when the client unmounted it while pending', async () => {
+	it('should drop a chunk whose range the client removed while pending', async () => {
 		const { window, document } = await createDom(
 			`<div>${range('1')}<i>after</i></div>`
 		);
-		findComment(document, '$s?1').__w = 0;
+		// unmounting a pending boundary removes its whole range
+		const open = findComment(document, '$s?1');
+		while (open.nextSibling.localName != 'i') open.nextSibling.remove();
+		open.remove();
 
 		await streamChunk(window, '1', '<p>resolved</p>');
 
@@ -334,12 +337,11 @@ describe('inline init script', () => {
 		expect(islands(document)).toHaveLength(0);
 	});
 
-	it('should drop the range with data-x or empty content too when it was unmounted', async () => {
+	it('should drop data-x and empty chunks too when their range was removed', async () => {
 		const { window, document } = await createDom(
 			`<div>${range('1')}</div><div>${range('2')}</div>`
 		);
-		findComment(document, '$s?1').__w = 0;
-		findComment(document, '$s?2').__w = 0;
+		document.querySelectorAll('div').forEach((div) => (div.innerHTML = ''));
 
 		await streamClientRender(window, '1');
 		await streamChunk(window, '2', '');
@@ -474,26 +476,24 @@ describe('inline init script', () => {
 		expect(islands(document)).toHaveLength(0);
 	});
 
-	it('should remove unmounted ranges on DOMContentLoaded', async () => {
+	it('should hand every range still pending to the client on DOMContentLoaded', async () => {
 		const { window, document } = await createDom(
 			`<div>${range('1', 'a')}${range('2', 'b')}</div>`
 		);
-		findComment(document, '$s?1').__w = 0;
 		let woken = 0;
 		findComment(document, '$s?2').__w = () => woken++;
 
 		domContentLoaded(window);
 
 		expect(document.body.innerHTML).toBe(
-			`<div>${range('2', 'b').replace('$s?2', '$s!')}</div>`
+			`<div>${range('1', 'a').replace('$s?1', '$s!')}${range('2', 'b').replace('$s?2', '$s!')}</div>`
 		);
-		expect(findComment(document, '$s?1')).toBe(null);
 		expect(woken).toBe(1);
 	});
 
-	it('should hand a range that is still waiting to the client on DOMContentLoaded', async () => {
+	it('should wake a boundary that is still waiting on DOMContentLoaded', async () => {
 		const { window, document } = await createDom(
-			`<div>${range('1', 'a')}${range('2', 'b')}</div>`
+			`<div>${range('1', 'a')}</div>`
 		);
 		const waiting = findComment(document, '$s?1');
 		let woken = 0;
@@ -503,17 +503,15 @@ describe('inline init script', () => {
 
 		expect(waiting.data).toBe('$s!');
 		expect(woken).toBe(1);
-		// no boundary waits on this one
-		expect(findComment(document, '$s?2')).not.toBe(null);
 	});
 
-	it('should not remove a range on DOMContentLoaded that the client has not unmounted', async () => {
+	it('should not remove a pending range on DOMContentLoaded', async () => {
 		const { window, document } = await createDom(`<div>${range('1')}</div>`);
 		const before = document.body.innerHTML;
 
 		domContentLoaded(window);
 
-		expect(document.body.innerHTML).toBe(before);
+		expect(document.body.innerHTML).toBe(before.replace('$s?1', '$s!'));
 	});
 
 	it('should not touch a patched range on DOMContentLoaded', async () => {
