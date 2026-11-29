@@ -10,12 +10,14 @@ import {
 	createClientRenderInstruction
 } from '../../src/lib/client';
 import { Deferred } from '../../src/lib/util';
-import { createSuspender, pendingRange } from '../utils';
+import { createSuspender, normalizeIds, pendingRange } from '../utils';
 import { VNODE, PARENT } from '../../src/lib/constants';
 
 // Preact 10 shares one useId counter across the tree ("P0-1"), Preact 11
 // gives each Suspense boundary its own ("PP0-1-0").
 const Id = () => <input id={useId()} />;
+const normalizeInPlace = (arr) =>
+	arr.splice(0, arr.length, ...normalizeIds(arr));
 const ids = (html) => Array.from(html.matchAll(/id="([^"]+)"/g), (m) => m[1]);
 
 describe('renderToChunks', () => {
@@ -43,6 +45,7 @@ describe('renderToChunks', () => {
 		suspended.resolve();
 
 		await promise;
+		normalizeInPlace(result);
 
 		expect(result).to.deep.equal([
 			`<div>${pendingRange('0', 'loading...')}</div>`,
@@ -83,6 +86,7 @@ describe('renderToChunks', () => {
 		);
 		suspended.resolve();
 		await promise;
+		normalizeInPlace(result);
 
 		expect(result.slice(2)).to.deep.equal([
 			createSubtree('0', '<path></path>', '', 'svg'),
@@ -111,6 +115,7 @@ describe('renderToChunks', () => {
 
 		controller.abort();
 		await promise;
+		normalizeInPlace(result);
 
 		suspended.resolve();
 
@@ -155,6 +160,7 @@ describe('renderToChunks', () => {
 
 		suspended.resolve();
 		await promise;
+		normalizeInPlace(result);
 
 		if (circular) {
 			throw new Error('CircularReference');
@@ -190,6 +196,7 @@ describe('renderToChunks', () => {
 
 		suspended.resolve();
 		await promise;
+		normalizeInPlace(result);
 
 		const expected = (id) => [
 			`<div><p>id: P0-0</p>${pendingRange('0', 'loading...')}</div>`,
@@ -229,6 +236,7 @@ describe('renderToChunks', () => {
 		suspended.resolve();
 		suspended2.resolve();
 		await promise;
+		normalizeInPlace(result);
 
 		const expected = (id1, id2) => [
 			`<div><p>id: P0-0</p>${pendingRange('0', 'loading...')}${pendingRange('1', 'loading...')}</div>`,
@@ -374,6 +382,7 @@ describe('renderToChunks', () => {
 		suspended.resolve();
 		suspended2.resolve();
 		await promise;
+		normalizeInPlace(result);
 
 		expect(result).to.deep.equal([
 			`<div>${pendingRange('0', 'loading part 1...')}</div>`,
@@ -396,6 +405,7 @@ describe('renderToChunks', () => {
 		);
 		suspended.resolve();
 		await promise;
+		normalizeInPlace(result);
 
 		const fullHtml = result.join('');
 		expect(fullHtml).to.contain('<script nonce="r4nd0m-nonce">');
@@ -429,6 +439,7 @@ describe('renderToChunks', () => {
 
 			suspended.resolve();
 			await promise;
+			normalizeInPlace(result);
 
 			expect(result).toEqual([
 				pendingRange('0', 'loading...'),
@@ -485,6 +496,7 @@ describe('renderToChunks', () => {
 		);
 		suspended.resolve();
 		await promise;
+		normalizeInPlace(result);
 
 		expect(errors).to.deep.equal([error]);
 		expect(result.slice(2)).to.deep.equal([createClientRenderInstruction('0')]);
@@ -515,6 +527,7 @@ describe('renderToChunks', () => {
 		await Promise.resolve();
 		working.suspended.resolve();
 		await promise;
+		normalizeInPlace(result);
 
 		const html = result.join('');
 		expect(errors).to.deep.equal([error]);
@@ -551,7 +564,7 @@ describe('suspense boundary markers', () => {
 			onWrite: (s) => chunks.push(s),
 			onError: (e) => errors.push(e),
 			...opts
-		});
+		}).then(() => normalizeInPlace(chunks));
 		return { chunks, errors, done };
 	}
 
@@ -610,38 +623,36 @@ describe('suspense boundary markers', () => {
 		expect(chunks).to.deep.equal(['<div><!--$s!-->loading...<!--/$s--></div>']);
 	});
 
-	it('should number the boundaries of each response in base 36 from 0', async () => {
-		const run = async (count) => {
-			const suspenders = Array.from({ length: count }, () => createSuspender());
-			const { chunks, done } = await render(
+	it('should give every boundary its own id, and a different one in each response', async () => {
+		// raw output: the shared render helper renumbers the ids
+		const run = async () => {
+			const suspenders = [createSuspender(), createSuspender()];
+			const chunks = [];
+			const done = renderToChunks(
 				<div>
 					{suspenders.map(({ Suspender }) => (
 						<Suspense fallback="...">
 							<Suspender />
 						</Suspense>
 					))}
-				</div>
+				</div>,
+				{ onWrite: (s) => chunks.push(s) }
 			);
 			suspenders.forEach(({ suspended }) => suspended.resolve());
 			await done;
 			return chunks;
 		};
+		const markers = (chunks) =>
+			Array.from(chunks[0].matchAll(/<!--\$s\?(\w+)-->/g), (m) => m[1]);
+		const targets = (chunks) =>
+			chunks.slice(2).map((c) => /^<template for="(\w+)"/.exec(c)[1]);
 
-		const first = await run(1);
-		const second = await run(1);
-		expect(first).to.deep.equal(second);
-		expect(first[0]).to.contain('$s?0');
-
-		const many = await run(12);
-		const ids = many
-			.slice(2)
-			.map((chunk) => /^<template for="(\w+)"/.exec(chunk)[1]);
-		expect(ids).to.deep.equal(
-			Array.from({ length: 12 }, (_, i) => i.toString(36))
-		);
-		expect(ids[11]).to.equal('b');
-		expect(many[0]).to.contain('<!--$s?b-->');
-		expect(many[0]).to.contain('<!--/$s?b-->');
+		const first = await run();
+		const second = await run();
+		const ids = markers(first);
+		expect(new Set(ids).size).to.equal(2);
+		expect(targets(first).sort()).to.deep.equal(ids.slice().sort());
+		expect(markers(second).some((id) => ids.includes(id))).to.equal(false);
 	});
 
 	it('should cover all children of the boundary and stream the siblings of the suspender', async () => {
@@ -681,8 +692,8 @@ describe('suspense boundary markers', () => {
 			</Suspense>
 		);
 		// the inner boundary is abandoned, so the outer one is the only range
-		expect(chunks).to.deep.equal([
-			pendingRange('1', 'outer...'),
+		expect(normalizeIds(chunks)).to.deep.equal([
+			pendingRange('0', 'outer...'),
 			createInitScript()
 		]);
 
@@ -692,9 +703,9 @@ describe('suspense boundary markers', () => {
 		await done;
 
 		expect(chunks).to.deep.equal([
-			pendingRange('1', 'outer...'),
+			pendingRange('0', 'outer...'),
 			createInitScript(),
-			createSubtree('1', '<!--$s=--><b>inner</b><!--/$s--><i>outer</i>')
+			createSubtree('0', '<!--$s=--><b>inner</b><!--/$s--><i>outer</i>')
 		]);
 	});
 
@@ -716,17 +727,17 @@ describe('suspense boundary markers', () => {
 
 		outer.suspended.resolve();
 		await wait();
-		expect(chunks).to.deep.equal([
-			pendingRange('1', 'outer...'),
+		expect(normalizeIds(chunks)).to.deep.equal([
+			pendingRange('0', 'outer...'),
 			createInitScript(),
-			createSubtree('1', `${pendingRange('2', 'inner...')}<i>outer</i>`)
+			createSubtree('0', `${pendingRange('1', 'inner...')}<i>outer</i>`)
 		]);
 
 		inner.suspended.resolve();
 		await done;
 
 		expect(chunks).to.have.length(4);
-		expect(chunks[3]).to.equal(createSubtree('2', '<b>inner</b>'));
+		expect(chunks[3]).to.equal(createSubtree('1', '<b>inner</b>'));
 	});
 
 	it('should write one chunk with the same id when a boundary suspends again', async () => {

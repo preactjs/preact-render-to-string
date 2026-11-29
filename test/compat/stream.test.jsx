@@ -9,7 +9,7 @@ import {
 } from '../../src/lib/client';
 import { renderToReadableStream } from '../../src/stream';
 import { Deferred } from '../../src/lib/util';
-import { createSuspender, pendingRange } from '../utils';
+import { createSuspender, normalizeIds, pendingRange } from '../utils';
 
 /**
  * @param {ReadableStream} input
@@ -28,7 +28,7 @@ function createSink(input) {
 				result.push(decoder.decode(chunk));
 			},
 			close() {
-				def.resolve(result);
+				def.resolve(normalizeIds(result));
 			},
 			abort(err) {
 				def.reject(err);
