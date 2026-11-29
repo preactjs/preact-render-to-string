@@ -298,11 +298,14 @@ describe('inline init script', () => {
 		expect(start.data).toBe('$s!');
 	});
 
-	it('should drop the range when the client unmounted it while pending', () => {
+	it('should drop a chunk whose range the client removed while pending', () => {
 		const { window, document } = createDom(
 			`<div>${range('1')}<i>after</i></div>`
 		);
-		findComment(document, '$s?1').__w = 0;
+		// unmounting a pending boundary removes its whole range
+		const open = findComment(document, '$s?1');
+		while (open.nextSibling.localName != 'i') open.nextSibling.remove();
+		open.remove();
 
 		streamChunk(window, '1', '<p>resolved</p>');
 
@@ -310,9 +313,9 @@ describe('inline init script', () => {
 		expect(document.querySelectorAll('template, script')).toHaveLength(0);
 	});
 
-	it('should drop the range with data-x too when it was unmounted', () => {
+	it('should ignore data-x when the range was removed', () => {
 		const { window, document } = createDom(`<div>${range('1')}</div>`);
-		findComment(document, '$s?1').__w = 0;
+		document.querySelector('div').innerHTML = '';
 
 		runScript(window, '1', { x: true });
 
@@ -335,7 +338,7 @@ describe('inline init script', () => {
 		expect(findComment(document, '$s?1')).toBe(null);
 	});
 
-	it('should hand a range that is still waiting to the client on DOMContentLoaded', () => {
+	it('should hand every range still pending to the client on DOMContentLoaded', () => {
 		const { window, document } = createDom(
 			`<div>${range('1', 'a')}${range('2', 'b')}</div>`
 		);
@@ -347,17 +350,18 @@ describe('inline init script', () => {
 
 		expect(waiting.data).toBe('$s!');
 		expect(woken).toBe(1);
-		// no boundary waits on this one
-		expect(findComment(document, '$s?2')).not.toBe(null);
+		// no boundary waits on this one: hydration renders it on the client
+		expect(findComment(document, '$s!')).not.toBe(null);
+		expect(findComment(document, '$s?2')).toBe(null);
 	});
 
-	it('should not remove a range on DOMContentLoaded that the client has not unmounted', () => {
+	it('should not remove a pending range on DOMContentLoaded', () => {
 		const { window, document } = createDom(`<div>${range('1')}</div>`);
 		const before = document.body.innerHTML;
 
 		document.dispatchEvent(new window.Event('DOMContentLoaded'));
 
-		expect(document.body.innerHTML).toBe(before);
+		expect(document.body.innerHTML).toBe(before.replace('$s?1', '$s!'));
 	});
 
 	it('should remove the template and the script when the markers are missing', () => {

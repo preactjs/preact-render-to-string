@@ -19,32 +19,17 @@ import { encodeEntities } from './util.js';
 // 					markers.set(n.data, n);
 // 				}
 // 			}
-// 		},
-// 		// the closer of `s`, when it's a sibling
-// 		end = (s, e, n) => {
-// 			for (n = (e = s && markers.get("/" + s.data)) && s; n && n != e; n = n.nextSibling);
-// 			return n;
-// 		},
-// 		// remove a range the client unmounted while pending (`__w` is 0)
-// 		drop = (s, e, n) => {
-// 			while ((n = s.nextSibling) != e) {
-// 				n.remove();
-// 			}
-// 			e.remove();
-// 			s.remove();
 // 		};
-// 	// when the response ends, boundaries still waiting go to the client, and
-// 	// unmounted ranges are removed
+// 	// when the response ends, ranges still pending go to the client
 // 	d.addEventListener("DOMContentLoaded", () => {
 // 		scan(comments);
+// 		// ranges whose content never arrived go to the client
 // 		markers.forEach((m) => {
-// 			if (m.__w === 0) {
-// 				if ((e = end(m))) {
-// 					drop(m, e);
-// 				}
-// 			} else if (m.__w && m.data[2] == "?") {
+// 			if (m.data[2] == "?") {
 // 				m.data = "$s!";
-// 				m.__w();
+// 				if (m.__w) {
+// 					m.__w();
+// 				}
 // 			}
 // 		});
 // 	});
@@ -61,12 +46,12 @@ import { encodeEntities } from './util.js';
 // 		// index the markers parsed since the last call
 // 		scan(comments);
 // 		s = markers.get("$s?" + id);
-// 		// find the closer by id: the streamed content can hold unclosed ranges.
-// 		// Skip a range that is out of the document (the closer must be a sibling)
-// 		if ((e = end(s))) {
-// 			if (s.__w === 0) {
-// 				drop(s, e);
-// 			} else if (s.data == "$s?" + id) {
+// 		// find the closer by id: the streamed content can hold unclosed ranges
+// 		e = markers.get("/$s?" + id);
+// 		// skip a range that is out of the document (the closer must be a sibling)
+// 		for (n = e && s; n && n != e; n = n.nextSibling);
+// 		if (n) {
+// 			if (s.data == "$s?" + id) {
 // 				n = s.nextSibling;
 // 				// "$s!" when the server asks for it (data-x), or when the template
 // 				// was lost and the range still opens with <?start>
@@ -109,7 +94,7 @@ import { encodeEntities } from './util.js';
 
 // To modify the INIT_SCRIPT, uncomment the above code, modify it, and minify it
 // (`esbuild --minify --target=es2017` or https://try.terser.org/).
-const INIT_SCRIPT = `(o=>{let i,n,l=new Map,d=o.createNodeIterator(o,128),s=(t,r,e,a)=>{for(;(e=t.nextNode())&&e!=r;)a=l.get(e.data),(!a||!a.isConnected)&&l.set(e.data,e)},f=(t,r,e)=>{for(e=(r=t&&l.get("/"+t.data))&&t;e&&e!=r;e=e.nextSibling);return e},w=(t,r,e)=>{for(;(e=t.nextSibling)!=r;)e.remove();r.remove(),t.remove()};o.addEventListener("DOMContentLoaded",()=>{s(d),l.forEach(t=>{t.__w===0?(n=f(t))&&w(t,n):t.__w&&t.data[2]=="?"&&(t.data="$s!",t.__w())})}),window.$PRS=(t=o.currentScript,r=t.dataset.p)=>{let e=t.previousElementSibling,a;if(e&&!e.matches('template[for="'+r+'"]')&&(e=null),s(d),i=l.get("$s?"+r),n=f(i)){if(i.__w===0)w(i,n);else if(i.data=="$s?"+r){if(a=i.nextSibling,"x"in t.dataset||!e&&(a.nodeType==7||/^[?]start/.test(a.data)))i.data="$s!";else{if(e){for(;(a=i.nextSibling)!=n;)a.remove();n.before(e.content)}"s"in t.dataset&&(a=i.nextElementSibling).replaceWith(...a.childNodes),a=o.createTreeWalker(o,128),a.currentNode=i,s(a,n),i.data="$s="}i.__w&&i.__w()}}e&&e.remove(),t.remove()}})(document);`;
+const INIT_SCRIPT = `(n=>{let i,r,o=new Map,d=n.createNodeIterator(n,128),l=(a,s,t,e)=>{for(;(t=a.nextNode())&&t!=s;)e=o.get(t.data),(!e||!e.isConnected)&&o.set(t.data,t)};n.addEventListener("DOMContentLoaded",()=>{l(d),o.forEach(a=>{a.data[2]=="?"&&(a.data="$s!",a.__w&&a.__w())})}),window.$PRS=(a=n.currentScript,s=a.dataset.p)=>{let t=a.previousElementSibling,e;for(t&&!t.matches('template[for="'+s+'"]')&&(t=null),l(d),i=o.get("$s?"+s),r=o.get("/$s?"+s),e=r&&i;e&&e!=r;e=e.nextSibling);if(e&&i.data=="$s?"+s){if(e=i.nextSibling,"x"in a.dataset||!t&&(e.nodeType==7||/^[?]start/.test(e.data)))i.data="$s!";else{if(t){for(;(e=i.nextSibling)!=r;)e.remove();r.before(t.content)}"s"in a.dataset&&(e=i.nextElementSibling).replaceWith(...e.childNodes),e=n.createTreeWalker(n,128),e.currentNode=i,l(e,r),i.data="$s="}i.__w&&i.__w()}t&&t.remove(),a.remove()}})(document);`;
 
 /**
  * @param {string} nonce
