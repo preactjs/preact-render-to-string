@@ -10,25 +10,23 @@ import { encodeEntities } from './util.js';
 // 	}
 // 	let s,
 // 		e,
-// 		// markers by their data; the first one in the document wins (reparsing a
-// 		// namespace recreates nested markers)
+// 		// markers by their data
 // 		markers = new Map(),
-// 		// one iterator over the document's comments, resumed on each patch
+// 		// one iterator over the document's comments, resumed on each patch. A
+// 		// chunk's comments are indexed while still in its island, and moving
+// 		// them keeps the same nodes
 // 		comments = d.createNodeIterator(d, 128),
-// 		// index the comments that the iterator or walker `w` yields, until `end`
-// 		scan = (w, end, n, m) => {
-// 			while ((n = w.nextNode()) && n != end) {
-// 				m = markers.get(n.data);
-// 				if (!m || !m.isConnected) {
-// 					markers.set(n.data, n);
-// 				}
+// 		// index the comments parsed since the last call
+// 		scan = (n) => {
+// 			while ((n = comments.nextNode())) {
+// 				markers.set(n.data, n);
 // 			}
 // 		},
 // 		// Move an island's content into the range of its boundary
 // 		patch = (c, id, n) => {
 // 			id = c.dataset.target;
 // 			// index the markers parsed since the last patch
-// 			scan(comments);
+// 			scan();
 // 			s = markers.get("$s?" + id);
 // 			e = markers.get("/$s?" + id);
 // 			// skip a range that is out of the document (the closer must be a sibling)
@@ -50,11 +48,6 @@ import { encodeEntities } from './util.js';
 // 						while ((n = c.firstChild)) {
 // 							e.before(n);
 // 						}
-// 						// index the nested markers that arrived with the content (a TreeWalker
-// 						// isn't tracked by the document like a NodeIterator)
-// 						n = d.createTreeWalker(d, 128);
-// 						n.currentNode = s;
-// 						scan(n, e);
 // 						// "$s=": the content is all there, hydration can take it
 // 						s.data = "$s=";
 // 					}
@@ -79,7 +72,7 @@ import { encodeEntities } from './util.js';
 // 			}
 // 			patch(c);
 // 		});
-// 		scan(comments);
+// 		scan();
 // 		// boundaries whose content never arrived go to the client
 // 		markers.forEach((m) => {
 // 			if (m.data[2] == "?") {
@@ -111,7 +104,7 @@ import { encodeEntities } from './util.js';
 
 // To modify the INIT_SCRIPT, uncomment the above code, modify it, and minify it
 // (`esbuild --minify --target=es2017` or https://try.terser.org/).
-const INIT_SCRIPT = `(s=>{if(customElements.get("preact-island"))return;let a,r,l=new Map,f=s.createNodeIterator(s,128),d=(t,i,e,o)=>{for(;(e=t.nextNode())&&e!=i;)o=l.get(e.data),(!o||!o.isConnected)&&l.set(e.data,e)},n=(t,i,e)=>{for(i=t.dataset.target,d(f),a=l.get("$s?"+i),r=l.get("/$s?"+i),e=r&&a;e&&e!=r;e=e.nextSibling);if(e&&a.data=="$s?"+i){if("x"in t.dataset)a.data="$s!";else{for(;(e=a.nextSibling)!=r;)e.remove();for(("s"in t.dataset)&&(e=t.firstChild).replaceWith(...e.childNodes);e=t.firstChild;)r.before(e);e=s.createTreeWalker(s,128),e.currentNode=a,d(e,r),a.data="$s="}a.__w&&a.__w()}(e=t.nextSibling)&&e.nodeType==8&&!e.data&&e.remove(),t.remove()};s.addEventListener("DOMContentLoaded",()=>{s.querySelectorAll("preact-island").forEach(t=>{t.nextSibling||(t.dataset.x=""),n(t)}),d(f),l.forEach(t=>{t.data[2]=="?"&&(t.data="$s!",t.__w&&t.__w())})}),customElements.define("preact-island",class extends HTMLElement{connectedCallback(){let t=this,i=new MutationObserver(()=>{t.nextSibling&&(i.disconnect(),n(t))});i.observe(t.parentNode,{childList:!0})}})})(document);`;
+const INIT_SCRIPT = `(r=>{if(customElements.get("preact-island"))return;let a,s,l=new Map,n=r.createNodeIterator(r,128),d=e=>{for(;e=n.nextNode();)l.set(e.data,e)},o=(e,i,t)=>{for(i=e.dataset.target,d(),a=l.get("$s?"+i),s=l.get("/$s?"+i),t=s&&a;t&&t!=s;t=t.nextSibling);if(t&&a.data=="$s?"+i){if("x"in e.dataset)a.data="$s!";else{for(;(t=a.nextSibling)!=s;)t.remove();for(("s"in e.dataset)&&(t=e.firstChild).replaceWith(...t.childNodes);t=e.firstChild;)s.before(t);a.data="$s="}a.__w&&a.__w()}(t=e.nextSibling)&&t.nodeType==8&&!t.data&&t.remove(),e.remove()};r.addEventListener("DOMContentLoaded",()=>{r.querySelectorAll("preact-island").forEach(e=>{e.nextSibling||(e.dataset.x=""),o(e)}),d(),l.forEach(e=>{e.data[2]=="?"&&(e.data="$s!",e.__w&&e.__w())})}),customElements.define("preact-island",class extends HTMLElement{connectedCallback(){let e=this,i=new MutationObserver(()=>{e.nextSibling&&(i.disconnect(),o(e))});i.observe(e.parentNode,{childList:!0})}})})(document);`;
 
 /**
  * @param {string} nonce
