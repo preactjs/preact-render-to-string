@@ -192,7 +192,12 @@ function namespace(vnode) {
 	while ((vnode = vnode[PARENT])) {
 		const type = vnode.type;
 		if (type == 'svg' || type == 'math') return type;
-		if (/^(foreignObject|desc|title|m[inos]|mtext|annotation-xml)$/.test(type))
+		if (
+			/^(foreignObject|desc|title|m[inos]|mtext)$/.test(type) ||
+			// only an HTML annotation switches back to HTML
+			(type == 'annotation-xml' &&
+				/^(text\/html|application\/xhtml\+xml)$/i.test(vnode.props.encoding))
+		)
 			return '';
 	}
 	return '';

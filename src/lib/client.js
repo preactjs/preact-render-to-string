@@ -22,8 +22,9 @@ import { encodeEntities } from './util.js';
 // 				markers.set(n.data, n);
 // 			}
 // 		},
-// 		// Move an island's content into the range of its boundary
-// 		patch = (c, id, n) => {
+// 		// Move an island's content into the range of its boundary, then drop the
+// 		// island and the empty comment `x` that ended it
+// 		patch = (c, x, id, n) => {
 // 			id = c.dataset.target;
 // 			// index the markers parsed since the last patch
 // 			scan();
@@ -57,43 +58,27 @@ import { encodeEntities } from './util.js';
 // 					}
 // 				}
 // 			}
-// 			// the empty comment that marked the island complete
-// 			if ((n = c.nextSibling) && n.nodeType == 8 && !n.data) {
-// 				n.remove();
-// 			}
+// 			x.remove();
 // 			c.remove();
 // 		};
-// 	// when the response ends, cut-off islands and ranges still pending go to the
-// 	// client
+// 	// when the response ends, drop the islands that were cut off. Hydration
+// 	// renders their ranges on the client
 // 	d.addEventListener("DOMContentLoaded", () => {
-// 		d.querySelectorAll("preact-island").forEach((c) => {
-// 			if (!c.nextSibling) {
-// 				c.dataset.x = "";
-// 			}
-// 			patch(c);
-// 		});
-// 		scan();
-// 		// boundaries whose content never arrived go to the client
-// 		markers.forEach((m) => {
-// 			if (m.data[2] == "?") {
-// 				m.data = "$s!";
-// 				if (m.__w) {
-// 					m.__w();
-// 				}
-// 			}
-// 		});
+// 		d.querySelectorAll("preact-island").forEach((c) => c.remove());
 // 	});
 // 	// each chunk is <preact-island hidden data-target="id">..</preact-island><!---->:
-// 	// the island is complete once a node follows it
+// 	// the island is complete once that comment follows it (nodes that something
+// 	// else, such as a browser extension, adds in between don't count)
 // 	customElements.define(
 // 		"preact-island",
 // 		class extends HTMLElement {
 // 			connectedCallback() {
 // 				let c = this,
-// 					o = new MutationObserver(() => {
-// 						if (c.nextSibling) {
+// 					o = new MutationObserver((n) => {
+// 						for (n = c; (n = n.nextSibling) && (n.nodeType != 8 || n.data); );
+// 						if (n) {
 // 							o.disconnect();
-// 							patch(c);
+// 							patch(c, n);
 // 						}
 // 					});
 // 				o.observe(c.parentNode, { childList: true });
@@ -104,7 +89,7 @@ import { encodeEntities } from './util.js';
 
 // To modify the INIT_SCRIPT, uncomment the above code, modify it, and minify it
 // (`esbuild --minify --target=es2017` or https://try.terser.org/).
-const INIT_SCRIPT = `(r=>{if(customElements.get("preact-island"))return;let a,s,l=new Map,n=r.createNodeIterator(r,128),d=e=>{for(;e=n.nextNode();)l.set(e.data,e)},o=(e,i,t)=>{for(i=e.dataset.target,d(),a=l.get("$s?"+i),s=l.get("/$s?"+i),t=s&&a;t&&t!=s;t=t.nextSibling);if(t&&a.data=="$s?"+i){if("x"in e.dataset)a.data="$s!";else{for(;(t=a.nextSibling)!=s;)t.remove();for(("s"in e.dataset)&&(t=e.firstChild).replaceWith(...t.childNodes);t=e.firstChild;)s.before(t);a.data="$s="}a.__w&&a.__w()}(t=e.nextSibling)&&t.nodeType==8&&!t.data&&t.remove(),e.remove()};r.addEventListener("DOMContentLoaded",()=>{r.querySelectorAll("preact-island").forEach(e=>{e.nextSibling||(e.dataset.x=""),o(e)}),d(),l.forEach(e=>{e.data[2]=="?"&&(e.data="$s!",e.__w&&e.__w())})}),customElements.define("preact-island",class extends HTMLElement{connectedCallback(){let e=this,i=new MutationObserver(()=>{e.nextSibling&&(i.disconnect(),o(e))});i.observe(e.parentNode,{childList:!0})}})})(document);`;
+const INIT_SCRIPT = `(r=>{if(customElements.get("preact-island"))return;let s,i,o=new Map,d=r.createNodeIterator(r,128),c=e=>{for(;e=d.nextNode();)o.set(e.data,e)},n=(e,l,t,a)=>{for(t=e.dataset.target,c(),s=o.get("$s?"+t),i=o.get("/$s?"+t),a=i&&s;a&&a!=i;a=a.nextSibling);if(a&&s.data=="$s?"+t){if("x"in e.dataset)s.data="$s!";else{for(;(a=s.nextSibling)!=i;)a.remove();for(("s"in e.dataset)&&(a=e.firstChild).replaceWith(...a.childNodes);a=e.firstChild;)i.before(a);s.data="$s="}s.__w&&s.__w()}l.remove(),e.remove()};r.addEventListener("DOMContentLoaded",()=>{r.querySelectorAll("preact-island").forEach(e=>e.remove())}),customElements.define("preact-island",class extends HTMLElement{connectedCallback(){let e=this,l=new MutationObserver(t=>{for(t=e;(t=t.nextSibling)&&(t.nodeType!=8||t.data););t&&(l.disconnect(),n(e,t))});l.observe(e.parentNode,{childList:!0})}})})(document);`;
 
 /**
  * @param {string} nonce

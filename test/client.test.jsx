@@ -349,43 +349,24 @@ describe('inline init script', () => {
 		expect(document.body.innerHTML).toBe('<div></div><div></div>');
 	});
 
-	it('should hand the range of a cut-off island to the client on DOMContentLoaded', async () => {
+	it('should drop a cut-off island on DOMContentLoaded and leave the ranges to hydration', async () => {
 		const { window, document } = await createDom(
 			`<div>${range('1', 'a')}${range('2', 'b')}</div>`
 		);
 		const first = findComment(document, '$s?1');
-		const second = findComment(document, '$s?2');
 		let woken = 0;
 		first.__w = () => woken++;
-		second.__w = () => woken++;
 		// nothing follows this island: the response ended in the middle of it
 		await appendIsland(window, createSubtree('1', '<p>one</p>'));
 		expect(islands(document)).toHaveLength(1);
 
 		domContentLoaded(window);
 
+		// hydration renders both on the client: the loaded document ends its wait
 		expect(document.body.innerHTML).toBe(
-			`<div>${range('1', 'a').replace('$s?1', '$s!')}${range('2', 'b').replace('$s?2', '$s!')}</div>`
+			`<div>${range('1', 'a')}${range('2', 'b')}</div>`
 		);
-		// both ranges are handed to the client: the cut-off one and the one no
-		// island came for
-		expect(woken).toBe(2);
-		expect(islands(document)).toHaveLength(0);
-	});
-
-	it('should patch a complete island that is still in the document on DOMContentLoaded', async () => {
-		const { window, document } = await createDom(
-			`<div>${range('1', 'a')}</div>`
-		);
-		await appendIsland(window, createSubtree('1', '<p>one</p>'));
-		// the node after it, before its observer ran
-		document.body.append(document.createComment(''));
-
-		domContentLoaded(window);
-
-		expect(document.querySelector('div').innerHTML).toBe(
-			'<!--$s=--><p>one</p><!--/$s?1-->'
-		);
+		expect(woken).toBe(0);
 		expect(islands(document)).toHaveLength(0);
 	});
 
@@ -407,6 +388,10 @@ describe('inline init script', () => {
 		const { window, document } = await createDom(`<div>${range('1')}</div>`);
 		await appendIsland(window, createSubtree('1', '<p>resolved</p>'));
 		document.body.appendChild(document.createComment('keep'));
+		await tick();
+		expect(islands(document)).toHaveLength(1);
+
+		document.body.appendChild(document.createComment(''));
 		await tick();
 
 		expect(islands(document)).toHaveLength(0);
@@ -431,15 +416,25 @@ describe('inline init script', () => {
 		);
 	});
 
-	it('should leave another node after the island alone', async () => {
+	it('should wait for the empty comment when another node follows the island', async () => {
 		const { window, document } = await createDom(`<div>${range('1')}</div>`);
-		await appendIsland(window, createSubtree('1', '<p>resolved</p>'));
+		await appendIsland(window, createSubtree('1', '<p>one</p>'));
+		const island = islands(document)[0];
+		// a browser extension adds a node while the island is still streaming
 		document.body.appendChild(document.createElement('i'));
+		await tick();
+		island.append('two');
+		await tick();
+
+		expect(document.body.innerHTML).toContain(range('1'));
+		expect(islands(document)).toHaveLength(1);
+
+		document.body.appendChild(document.createComment(''));
 		await tick();
 
 		expect(islands(document)).toHaveLength(0);
 		expect(document.body.innerHTML).toBe(
-			'<div><!--$s=--><p>resolved</p><!--/$s?1--></div><i></i>'
+			'<div><!--$s=--><p>one</p>two<!--/$s?1--></div><i></i>'
 		);
 	});
 
@@ -465,53 +460,18 @@ describe('inline init script', () => {
 		expect(host.childNodes).toHaveLength(0);
 	});
 
-	it('should hand a range to the client on DOMContentLoaded for an island with data-x', async () => {
-		const { window, document } = await createDom(`<div>${range('1')}</div>`);
-		const start = findComment(document, '$s?1');
-		await appendIsland(window, createClientRenderInstruction('1'));
-
-		domContentLoaded(window);
-
-		expect(start.data).toBe('$s!');
-		expect(islands(document)).toHaveLength(0);
-	});
-
-	it('should hand every range still pending to the client on DOMContentLoaded', async () => {
+	it('should leave pending ranges to hydration on DOMContentLoaded', async () => {
 		const { window, document } = await createDom(
 			`<div>${range('1', 'a')}${range('2', 'b')}</div>`
 		);
 		let woken = 0;
 		findComment(document, '$s?2').__w = () => woken++;
-
-		domContentLoaded(window);
-
-		expect(document.body.innerHTML).toBe(
-			`<div>${range('1', 'a').replace('$s?1', '$s!')}${range('2', 'b').replace('$s?2', '$s!')}</div>`
-		);
-		expect(woken).toBe(1);
-	});
-
-	it('should wake a boundary that is still waiting on DOMContentLoaded', async () => {
-		const { window, document } = await createDom(
-			`<div>${range('1', 'a')}</div>`
-		);
-		const waiting = findComment(document, '$s?1');
-		let woken = 0;
-		waiting.__w = () => woken++;
-
-		domContentLoaded(window);
-
-		expect(waiting.data).toBe('$s!');
-		expect(woken).toBe(1);
-	});
-
-	it('should not remove a pending range on DOMContentLoaded', async () => {
-		const { window, document } = await createDom(`<div>${range('1')}</div>`);
 		const before = document.body.innerHTML;
 
 		domContentLoaded(window);
 
-		expect(document.body.innerHTML).toBe(before.replace('$s?1', '$s!'));
+		expect(document.body.innerHTML).toBe(before);
+		expect(woken).toBe(0);
 	});
 
 	it('should not touch a patched range on DOMContentLoaded', async () => {
