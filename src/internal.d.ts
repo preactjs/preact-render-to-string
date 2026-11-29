@@ -26,8 +26,6 @@ interface RendererState {
 	reportError: (error: any) => void;
 	nonce?: string;
 	suspended: Suspended[];
-	/** Random per response, starts every boundary id */
-	prefix: string;
 	abortSignal?: AbortSignal | undefined;
 	onWrite: (str: string) => void;
 	onError?: RendererErrorHandler;

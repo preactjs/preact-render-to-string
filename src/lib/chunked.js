@@ -28,9 +28,6 @@ export async function renderToChunks(
 		onError: handleError,
 		reportError: onError || console.error,
 		suspended: [],
-		// Ids are unique in the process (vnode ids); the prefix keeps them apart
-		// from another server's response in the same document
-		prefix: Math.random().toString(36).slice(2, 6).padEnd(4, '0'),
 		nonce
 	};
 
@@ -110,7 +107,8 @@ function handleError(error, vnode, renderChild) {
 
 	const completion = new Deferred();
 	const pending = {
-		id: this.prefix + vnode.__v.toString(36),
+		// Unique in the process: the vnode id, short in base 36
+		id: vnode.__v.toString(36),
 		vnode,
 		renderer: this,
 		renderChild,
