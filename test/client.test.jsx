@@ -187,6 +187,21 @@ describe('inline init script', () => {
 		);
 	});
 
+	it('should patch the template when another node sits between it and its script', () => {
+		const { window, document } = createDom(`<div>${range('1')}</div>`);
+		document.body.insertAdjacentHTML(
+			'beforeend',
+			createSubtree('1', '<p>one</p>', '').replace(/<script.*$/, '')
+		);
+		// a browser extension adds a node before the script is parsed
+		document.body.append(document.createElement('i'));
+		runScript(window, '1');
+
+		expect(document.body.innerHTML).toBe(
+			'<div><!--$s=--><p>one</p><!--/$s?1--></div><i></i>'
+		);
+	});
+
 	it('should patch a nested boundary that came with the outer chunk in a later call', () => {
 		const { window, document } = createDom(`<div>${range('1')}</div>`);
 
