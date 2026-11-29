@@ -1,6 +1,6 @@
 import { Fragment } from 'preact';
 import { renderToString } from '../index.js';
-import { CHILD_DID_SUSPEND, COMPONENT, MASK, PARENT } from './constants.js';
+import { COMPONENT, MASK, PARENT } from './constants.js';
 import { Deferred } from './util.js';
 import {
 	createInitScript,
@@ -47,18 +47,16 @@ export async function renderToChunks(
 		const len = renderer.suspended.length;
 		if (len > 0) {
 			// When rendering a full HTML document, the shell ends with </body></html>.
-			// Inserting the deferred <div hidden> wrapper after </html> is invalid HTML
-			// and causes browsers to reject the content. Instead, we inject the deferred
-			// content before the closing tags, then emit them last.
+			// Inserting the deferred <template for> patches after </html> is invalid
+			// HTML and causes browsers to reject the content. Instead, we inject the
+			// deferred content before the closing tags, then emit them last.
 			const docSuffixIndex = getDocumentClosingTagsIndex(shell);
 			const initialWrite =
 				docSuffixIndex !== -1 ? shell.slice(0, docSuffixIndex) : shell;
 			onWrite(prefix + initialWrite);
-			onWrite('<div hidden>');
 			onWrite(createInitScript(nonce));
 			// We should keep checking all promises
 			await forkPromises(renderer);
-			onWrite('</div>');
 			if (docSuffixIndex !== -1) onWrite(shell.slice(docSuffixIndex));
 		} else {
 			onWrite(prefix + shell);
@@ -76,7 +74,9 @@ export async function renderToChunks(
  * @returns {number}
  */
 function getDocumentClosingTagsIndex(html) {
-	return html.lastIndexOf('</body>');
+	// Ignore a `</body>` inside the content
+	const match = /<\/body>\s*(?:<\/html>\s*)?$/i.exec(html);
+	return match ? match.index : -1;
 }
 
 async function forkPromises(renderer) {
@@ -95,39 +95,20 @@ function handleError(error, vnode, renderChild) {
 	const recoverable = isRecoverable(error);
 	const suspended = !recoverable && error && error.then;
 
-	// Recoverables reach this handler at the boundary itself. Promise retries
-	// can reach it from a descendant, just like their initial suspension.
-	if (
-		!recoverable ||
-		!vnode[COMPONENT] ||
-		!vnode[COMPONENT][CHILD_DID_SUSPEND]
-	) {
-		while ((vnode = vnode[PARENT])) {
-			const component = vnode[COMPONENT];
-			if (component && component[CHILD_DID_SUSPEND]) break;
-		}
-	}
-	if (!vnode) throw error;
-
-	const id = vnode.__v;
-	const found = this.suspended.find((x) => x.id === id);
+	// Nested boundaries render again with this one's content
+	abandon(this, vnode);
 
 	// An error below a boundary is reported and the boundary is left to the
 	// client, the same goes for anything that suspends after an abort.
-	const aborted = this.abortSignal && this.abortSignal.aborted;
-	if (!suspended || aborted) {
+	if (!suspended || (this.abortSignal && this.abortSignal.aborted)) {
 		if (!recoverable && !suspended) this.reportError(error);
-		abandon(this, vnode);
-		if (found) {
-			if (!aborted) this.onWrite(createClientRenderInstruction(id, this.nonce));
-			return '';
-		}
-		return `<!--$s!:${id}-->${renderFallback(vnode, renderChild)}<!--/$s:${id}-->`;
+		return `<!--$s!-->${renderFallback(vnode, renderChild)}<!--/$s-->`;
 	}
 
 	const completion = new Deferred();
 	const pending = {
-		id,
+		// Unique in the process: the vnode id, short in base 36
+		id: vnode.__v.toString(36),
 		vnode,
 		renderer: this,
 		renderChild,
@@ -141,16 +122,15 @@ function handleError(error, vnode, renderChild) {
 		this.abortSignal.addEventListener('abort', pending.abort);
 	}
 
-	Promise.resolve(error)
-		.then(retryPending.bind(null, pending), rejectPending.bind(null, pending))
-		.catch(failPending.bind(null, pending))
-		.then(
-			finishPending.bind(null, pending, completion.resolve),
-			finishPending.bind(null, pending, completion.reject)
-		);
+	waitFor(pending, error).then(
+		finishPending.bind(null, pending, completion.resolve),
+		finishPending.bind(null, pending, completion.reject)
+	);
 
-	if (found) return '';
-	return `<!--$s:${id}-->${renderFallback(vnode, renderChild)}<!--/$s:${id}-->`;
+	// `<?start>`/`<?end>` mark what the chunk's <template for> replaces. The
+	// closing marker carries the id, so the range is found while nested
+	// ranges are still streaming in
+	return `<!--$s?${pending.id}--><?start name="${pending.id}">${renderFallback(vnode, renderChild)}<?end><!--/$s?${pending.id}-->`;
 }
 
 /**
@@ -168,31 +148,66 @@ function renderFallback(boundary, renderChild) {
 	return renderChild(boundary.props.fallback, parent);
 }
 
+/** Retry the boundary once the promise settles */
+function waitFor(pending, promise) {
+	return Promise.resolve(promise)
+		.then(retryPending.bind(null, pending), rejectPending.bind(null, pending))
+		.catch(failPending.bind(null, pending));
+}
+
 function retryPending(pending) {
 	const renderer = pending.renderer;
 	if (!renderer) return;
 	const vnode = pending.vnode;
 	const mask = vnode[COMPONENT][MASK];
 	if (mask) mask[1] = 0;
-	const suspendedCount = renderer.suspended.length;
-	const child = pending.renderChild(vnode.props.children, vnode);
-	const suspendedAgain = renderer.suspended
-		.slice(suspendedCount)
-		.some((s) => s.id === pending.id);
-	if (pending.renderer && !suspendedAgain) {
-		renderer.onWrite(createSubtree(pending.id, child));
+	let child;
+	try {
+		child = pending.renderChild(vnode.props.children, vnode);
+	} catch (error) {
+		// Drop the boundaries found in this attempt
+		abandon(renderer, vnode, pending);
+		if (
+			isRecoverable(error) ||
+			!error ||
+			!error.then ||
+			(renderer.abortSignal && renderer.abortSignal.aborted)
+		) {
+			return rejectPending(pending, error);
+		}
+		// Suspended again: wait
+		return waitFor(pending, error);
 	}
+	renderer.onWrite(
+		createSubtree(pending.id, child, renderer.nonce, namespace(vnode))
+	);
+}
+
+/**
+ * The namespace the parser puts a boundary's content in: `svg`, `math`, or
+ * empty for HTML (also below an element that switches back to HTML).
+ * @param {VNode} vnode
+ * @returns {string}
+ */
+function namespace(vnode) {
+	while ((vnode = vnode[PARENT])) {
+		const type = vnode.type;
+		if (type == 'svg' || type == 'math') return type;
+		if (
+			/^(foreignObject|desc|title|m[inos]|mtext)$/.test(type) ||
+			// only an HTML annotation switches back to HTML
+			(type == 'annotation-xml' &&
+				/^(text\/html|application\/xhtml\+xml)$/i.test(vnode.props.encoding))
+		)
+			return '';
+	}
+	return '';
 }
 
 function rejectPending(pending, error) {
 	if (!pending.renderer) return;
 	if (!isRecoverable(error)) throw error;
-	return handleError.call(
-		pending.renderer,
-		error,
-		pending.vnode,
-		pending.renderChild
-	);
+	clientRender(pending);
 }
 
 /**
@@ -222,12 +237,17 @@ function clientRender(pending) {
 	renderer.onWrite(createClientRenderInstruction(id, renderer.nonce));
 }
 
-/** Complete the pending work at or below a boundary without streaming it. */
-function abandon(renderer, vnode) {
+/**
+ * Complete the pending work at or below a boundary without streaming it.
+ * @param {RendererState} renderer
+ * @param {VNode} vnode
+ * @param {Suspended} [except] Work to keep
+ */
+function abandon(renderer, vnode, except) {
 	for (const pending of renderer.suspended) {
 		let parent = pending.vnode;
 		while (parent && parent !== vnode) parent = parent[PARENT];
-		if (parent) finishPending(pending, pending.resolve);
+		if (parent && pending !== except) finishPending(pending, pending.resolve);
 	}
 }
 
