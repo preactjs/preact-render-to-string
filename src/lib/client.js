@@ -14,7 +14,7 @@ import { encodeEntities } from './util.js';
 // 		// namespace recreates nested markers)
 // 		markers = new Map(),
 // 		// one iterator over the document's comments, resumed on each patch
-// 		comments,
+// 		comments = d.createNodeIterator(d, 128),
 // 		// index the comments that the iterator or walker `w` yields, until `end`
 // 		scan = (w, end, n, m) => {
 // 			while ((n = w.nextNode()) && n != end) {
@@ -23,6 +23,11 @@ import { encodeEntities } from './util.js';
 // 					markers.set(n.data, n);
 // 				}
 // 			}
+// 		},
+// 		// the closer of `s`, when it's a sibling
+// 		end = (s, e, n) => {
+// 			for (n = (e = s && markers.get("/" + s.data)) && s; n && n != e; n = n.nextSibling);
+// 			return n;
 // 		},
 // 		// remove a range the client unmounted while pending (`__w` is 0)
 // 		drop = (s, e, n) => {
@@ -36,12 +41,10 @@ import { encodeEntities } from './util.js';
 // 		patch = (c, id, n, l) => {
 // 			id = c.dataset.target;
 // 			// index the markers parsed since the last patch
-// 			scan((comments = comments || d.createNodeIterator(d, 128)));
+// 			scan(comments);
 // 			s = markers.get("$s?" + id);
-// 			e = markers.get("/$s?" + id);
 // 			// skip a range that is out of the document (the closer must be a sibling)
-// 			for (n = e && s; n && n != e; n = n.nextSibling);
-// 			if (n) {
+// 			if ((e = end(s))) {
 // 				if (s.__w === 0) {
 // 					drop(s, e);
 // 				} else if (s.data == "$s?" + id) {
@@ -94,11 +97,10 @@ import { encodeEntities } from './util.js';
 // 			}
 // 			patch(c);
 // 		});
-// 		scan((comments = comments || d.createNodeIterator(d, 128)));
+// 		scan(comments);
 // 		markers.forEach((m) => {
 // 			if (m.__w === 0) {
-// 				for (e = m; e && e.data != "/" + m.data; e = e.nextSibling);
-// 				if (e) {
+// 				if ((e = end(m))) {
 // 					drop(m, e);
 // 				}
 // 			} else if (m.__w && m.data[2] == "?") {
@@ -128,7 +130,7 @@ import { encodeEntities } from './util.js';
 
 // To modify the INIT_SCRIPT, uncomment the above code, modify it, and minify it
 // (`esbuild --minify --target=es2017` or https://try.terser.org/).
-const INIT_SCRIPT = `(o=>{if(customElements.get("preact-island"))return;let i,a,l=new Map,d,f=(t,r,e,s)=>{for(;(e=t.nextNode())&&e!=r;)s=l.get(e.data),(!s||!s.isConnected)&&l.set(e.data,e)},n=(t,r,e)=>{for(;(e=t.nextSibling)!=r;)e.remove();r.remove(),t.remove()},c=(t,r,e,s)=>{for(r=t.dataset.target,f(d=d||o.createNodeIterator(o,128)),i=l.get("$s?"+r),a=l.get("/$s?"+r),e=a&&i;e&&e!=a;e=e.nextSibling);if(e){if(i.__w===0)n(i,a);else if(i.data=="$s?"+r){if("x"in t.dataset)i.data="$s!";else{for(;(e=i.nextSibling)!=a;)e.remove();for(;e=t.firstChild;)a.before(e);if(i.parentNode.closest("svg,math"))for(e=i.nextSibling;e!=a;e=s)s=e.nextSibling,e.nodeType==1&&(e.outerHTML=e.outerHTML.replace(/<img([^>]*)>/g,"<image$1/>"));e=o.createTreeWalker(o,128),e.currentNode=i,f(e,a),i.data="$s="}i.__w&&i.__w()}}(e=t.nextSibling)&&e.nodeType==8&&!e.data&&e.remove(),t.remove()};o.addEventListener("DOMContentLoaded",()=>{o.querySelectorAll("preact-island").forEach(t=>{t.nextSibling||(t.dataset.x=""),c(t)}),f(d=d||o.createNodeIterator(o,128)),l.forEach(t=>{if(t.__w===0){for(a=t;a&&a.data!="/"+t.data;a=a.nextSibling);a&&n(t,a)}else t.__w&&t.data[2]=="?"&&(t.data="$s!",t.__w())})}),customElements.define("preact-island",class extends HTMLElement{connectedCallback(){let t=this,r=new MutationObserver(()=>{t.nextSibling&&(r.disconnect(),c(t))});r.observe(t.parentNode,{childList:!0})}})})(document)`;
+const INIT_SCRIPT = `(o=>{if(customElements.get("preact-island"))return;let i,r,l=new Map,n=o.createNodeIterator(o,128),d=(t,a,e,s)=>{for(;(e=t.nextNode())&&e!=a;)s=l.get(e.data),(!s||!s.isConnected)&&l.set(e.data,e)},f=(t,a,e)=>{for(e=(a=t&&l.get("/"+t.data))&&t;e&&e!=a;e=e.nextSibling);return e},c=(t,a,e)=>{for(;(e=t.nextSibling)!=a;)e.remove();a.remove(),t.remove()},g=(t,a,e,s)=>{if(a=t.dataset.target,d(n),i=l.get("$s?"+a),r=f(i)){if(i.__w===0)c(i,r);else if(i.data=="$s?"+a){if("x"in t.dataset)i.data="$s!";else{for(;(e=i.nextSibling)!=r;)e.remove();for(;e=t.firstChild;)r.before(e);if(i.parentNode.closest("svg,math"))for(e=i.nextSibling;e!=r;e=s)s=e.nextSibling,e.nodeType==1&&(e.outerHTML=e.outerHTML.replace(/<img([^>]*)>/g,"<image$1/>"));e=o.createTreeWalker(o,128),e.currentNode=i,d(e,r),i.data="$s="}i.__w&&i.__w()}}(e=t.nextSibling)&&e.nodeType==8&&!e.data&&e.remove(),t.remove()};o.addEventListener("DOMContentLoaded",()=>{o.querySelectorAll("preact-island").forEach(t=>{t.nextSibling||(t.dataset.x=""),g(t)}),d(n),l.forEach(t=>{t.__w===0?(r=f(t))&&c(t,r):t.__w&&t.data[2]=="?"&&(t.data="$s!",t.__w())})}),customElements.define("preact-island",class extends HTMLElement{connectedCallback(){let t=this,a=new MutationObserver(()=>{t.nextSibling&&(a.disconnect(),g(t))});a.observe(t.parentNode,{childList:!0})}})})(document);`;
 
 /**
  * @param {string} nonce
