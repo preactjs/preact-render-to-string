@@ -1,4 +1,5 @@
 import { renderToString, renderToStringAsync } from '../../src/index.js';
+import { version } from 'preact/package.json';
 import { h, Fragment, options } from 'preact';
 import { Suspense, useId, lazy, createContext } from 'preact/compat';
 import { expect, describe, it } from 'vitest';
@@ -424,14 +425,8 @@ describe('Async renderToString', () => {
 	});
 
 	const Id = () => <input id={useId()} />;
-	// Needs a preact whose Suspense scopes useId ("PP0-0-0" inside one)
-	const scopedIds = renderToString(
-		<Suspense fallback={null}>
-			<Id />
-		</Suspense>
-	).includes('PP');
-
-	it.skipIf(!scopedIds)(
+	// Preact 10 doesn't scope useId per Suspense boundary
+	it.skipIf(version.startsWith('10.'))(
 		'should restart the ids of a boundary that retries',
 		async () => {
 			const { suspended, Suspender } = createSuspender();
