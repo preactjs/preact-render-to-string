@@ -1,4 +1,5 @@
 import { h } from 'preact';
+import { version } from 'preact/package.json';
 import { expect, describe, it } from 'vitest';
 import { Suspense } from 'preact/compat';
 import { useId } from 'preact/hooks';
@@ -14,7 +15,9 @@ import { createSuspender } from '../utils';
 import { VNODE, PARENT } from '../../src/lib/constants';
 
 // Preact 10 shares one useId counter across the tree ("P0-1"), Preact 11
-// gives each Suspense boundary its own ("PP0-1-0").
+// gives each Suspense boundary its own ("P0-1-0"). Gate on the version rather
+// than the output, so a v11 that stops scoping fails instead of skipping.
+const isV10 = version.startsWith('10.');
 const Id = () => <input id={useId()} />;
 const ids = (html) => Array.from(html.matchAll(/id="([^"]+)"/g), (m) => m[1]);
 
@@ -164,7 +167,7 @@ describe('renderToChunks', () => {
 			createSubtree('24', `<p>id: ${id}</p>`),
 			'</div>'
 		];
-		expect([expected('P0-1'), expected('PP0-1-0')]).to.deep.include(result);
+		expect(result).to.deep.equal(expected(isV10 ? 'P0-1' : 'P0-1-0'));
 	});
 
 	it('should support using multiple useId hooks inside multiple suspense boundaries', async () => {
@@ -206,10 +209,9 @@ describe('renderToChunks', () => {
 			createSubtree('36', `<p>id: ${id2}</p>`),
 			'</div>'
 		];
-		expect([
-			expected('P0-1', 'P0-2'),
-			expected('PP0-1-0', 'PP0-2-0')
-		]).to.deep.include(result);
+		expect(result).to.deep.equal(
+			isV10 ? expected('P0-1', 'P0-2') : expected('P0-1-0', 'P0-2-0')
+		);
 	});
 
 	it('should inject deferred content before </body></html> for full document rendering', async () => {
@@ -529,7 +531,7 @@ describe('scoped useId', () => {
 				</Suspense>
 			)
 		);
-		if (!expected[0].startsWith('PP')) skip();
+		if (isV10) skip();
 		const { Suspender, suspended } = createSuspender();
 		const chunks = [];
 		const done = renderToChunks(
@@ -562,13 +564,14 @@ describe('scoped useId', () => {
 			</div>
 		);
 		const [inside, after] = ids(renderToString(tree(Pass)));
-		if (!inside.startsWith('PP')) skip();
+		if (isV10) skip();
 		const { Suspender, suspended } = createSuspender();
 		const chunks = [];
 		const done = renderToChunks(tree(Suspender), {
 			onWrite: (chunk) => chunks.push(chunk)
 		});
-		expect(ids(chunks[0]).at(-1)).to.equal(after);
+		// The fallback takes the boundary's first id, like the client's would.
+		expect(ids(chunks[0])).to.deep.equal([inside, after]);
 		suspended.resolve();
 		await done;
 		expect(ids(chunks.slice(1).join(''))).to.deep.equal([inside]);
