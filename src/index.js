@@ -58,8 +58,12 @@ function wrapWithSuspenseMarkers(result, clientOnly = false) {
 }
 
 /**
- * Capture the Preact option hooks used by a render so suspended subtrees don't
- * observe hooks installed by another render before they resume.
+ * Read the Preact option hooks for a synchronous pass of a render.
+ *
+ * Work that resumes after a suspension (Suspense retries, fallbacks and the
+ * final commit of an async render) reads them again, so hooks installed while
+ * the render was suspended (e.g. by a lazily imported `@preact/signals` or
+ * `preact/hooks`) take effect for the rest of the render.
  * @returns {CapturedHooks}
  */
 function captureHooks() {
@@ -176,9 +180,11 @@ export async function renderToStringAsync(vnode, context) {
 		return await resolveRenderResult(rendered);
 	} finally {
 		// options._commit, we don't schedule any effects in this library right now,
-		// so we can pass an empty queue to this hook.
-		if (hooks.commitHook) {
-			withSkipEffects(() => hooks.commitHook(vnode, EMPTY_ARR));
+		// so we can pass an empty queue to this hook. Read it again as the render
+		// may have suspended and hooks may have been installed in the meantime.
+		const commitHook = options[COMMIT];
+		if (commitHook) {
+			withSkipEffects(() => commitHook(vnode, EMPTY_ARR));
 		}
 		EMPTY_ARR.length = 0;
 	}
@@ -555,7 +561,7 @@ function _renderToString(
 						vnode,
 						asyncMode,
 						renderer,
-						hooks
+						captureHooks()
 					);
 				return wrapWithSuspenseMarkers(
 					asyncMode
@@ -610,7 +616,7 @@ function _renderToString(
 									parent,
 									asyncMode,
 									renderer,
-									hooks
+									captureHooks()
 								)
 							);
 						} catch (e) {
@@ -647,7 +653,7 @@ function _renderToString(
 							vnode,
 							asyncMode,
 							renderer,
-							hooks
+							captureHooks()
 						)
 					);
 					return vnode._suspended ? wrapWithSuspenseMarkers(result) : result;
