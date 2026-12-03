@@ -7,7 +7,7 @@ import { createSuspender } from '../utils.jsx';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 describe('Async renderToString', () => {
-	it('should isolate options hooks across suspended renders', async () => {
+	it('should scope skipEffects to synchronous work and read the current options hooks when resuming', async () => {
 		const original = {
 			beforeDiff: options.__b,
 			renderHook: options.__r,
@@ -74,30 +74,35 @@ describe('Async renderToString', () => {
 			suspended.resolve();
 			expect(await pending).to.equal('<!--$s--><span>first</span><!--/$s-->');
 
-			expect(
+			const rendersOf = (label, type) =>
 				calls.filter(
-					([label, hook, type]) =>
-						label === 'first' && hook === 'render' && type === Suspender
-				)
-			).to.have.length(2);
-			expect(
-				calls.filter(
-					([label, hook, type]) =>
-						label === 'second' && hook === 'render' && type === Suspender
-				)
-			).to.have.length(0);
-			expect(
-				calls.some(
-					([label, hook, type]) =>
-						label === 'first' && hook === 'commit' && type === Parent
-				)
-			).to.equal(true);
+					([l, hook, t]) => l === label && hook === 'render' && t === type
+				);
+
+			// The synchronous pass uses the hooks that were installed when it ran...
+			expect(rendersOf('first', Parent)).to.have.length(1);
+			expect(rendersOf('first', Suspender)).to.have.length(1);
+			// ...while the resumed subtree and the final commit use the hooks
+			// installed in the meantime. Options hooks are global, so hooks
+			// installed while a render is suspended (e.g. by a lazily imported
+			// module) have to take effect for the rest of that render.
+			expect(rendersOf('second', Suspender)).to.have.length(1);
+			expect(rendersOf('second', Child)).to.have.length(1);
+			expect(rendersOf('first', Child)).to.have.length(0);
 			expect(
 				calls.some(
 					([label, hook, type]) =>
 						label === 'second' && hook === 'commit' && type === Parent
 				)
+			).to.equal(true);
+			expect(
+				calls.some(
+					([label, hook, type]) =>
+						label === 'first' && hook === 'commit' && type === Parent
+				)
 			).to.equal(false);
+
+			// The skip-effects flag stays scoped to synchronous render work.
 			expect(options.__s).to.equal(false);
 			expect(skipEffectsDuringResume).to.equal(true);
 		} finally {

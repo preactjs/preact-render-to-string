@@ -1,0 +1,76 @@
+import { renderToStringAsync } from '../../src/index.js';
+import { h, options } from 'preact';
+import { Suspense, lazy } from 'preact/compat';
+import { expect, describe, it } from 'vitest';
+
+/**
+ * Mimics a module like `@preact/signals` or `preact/hooks` that is first
+ * imported by a lazily loaded chunk and registers an option hook when it
+ * evaluates, i.e. while the render is suspended.
+ * @param {(vnode: any) => void} hook
+ */
+function installRenderHook(hook) {
+	const old = options.__r;
+	options.__r = (vnode) => {
+		hook(vnode);
+		if (old) old(vnode);
+	};
+	return () => (options.__r = old);
+}
+
+describe('renderToStringAsync with lazily registered option hooks', () => {
+	it('should call option hooks registered while a render is suspended', async () => {
+		let uninstall;
+		let current;
+		const Lazy = lazy(async () => {
+			await Promise.resolve();
+			uninstall = installRenderHook((vnode) => (current = vnode.__c));
+			return {
+				default: function Child() {
+					return <p>{current === this ? 'hooked' : 'missed'}</p>;
+				}
+			};
+		});
+
+		try {
+			const html = await renderToStringAsync(
+				<Suspense fallback={null}>
+					<Lazy />
+				</Suspense>
+			);
+			expect(html).to.equal('<!--$s--><p>hooked</p><!--/$s-->');
+		} finally {
+			if (uninstall) uninstall();
+		}
+	});
+
+	it('should render components that depend on state set by a lazily registered render hook', async () => {
+		// Like `@preact/signals`: its render hook attaches an updater to the
+		// component, which the component rendered for a signal next to text
+		// (`<p>Count: {count}</p>`) reads during render.
+		let uninstall;
+		const Lazy = lazy(async () => {
+			await Promise.resolve();
+			uninstall = installRenderHook((vnode) => {
+				if (vnode.__c) vnode.__c._updater = { value: 0 };
+			});
+			function ReactiveText() {
+				return String(this._updater.value);
+			}
+			return {
+				default: () => <p>Count: {h(ReactiveText)}</p>
+			};
+		});
+
+		try {
+			const html = await renderToStringAsync(
+				<Suspense fallback={null}>
+					<Lazy />
+				</Suspense>
+			);
+			expect(html).to.equal('<!--$s--><p>Count: 0</p><!--/$s-->');
+		} finally {
+			if (uninstall) uninstall();
+		}
+	});
+});
