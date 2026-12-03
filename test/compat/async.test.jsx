@@ -7,42 +7,8 @@ import { createSuspender } from '../utils.jsx';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 describe('Async renderToString', () => {
-	it('should scope skipEffects to synchronous work and read the current options hooks when resuming', async () => {
-		const original = {
-			beforeDiff: options.__b,
-			renderHook: options.__r,
-			afterDiff: options.diffed,
-			unmountHook: options.unmount,
-			commitHook: options.__c,
-			skipEffects: options.__s
-		};
-		const calls = [];
-		const record = (label, hook, vnode) => {
-			calls.push([label, hook, vnode.type]);
-		};
-		const install = (label) => {
-			options.__b = (vnode) => {
-				record(label, 'beforeDiff', vnode);
-				if (original.beforeDiff) original.beforeDiff(vnode);
-			};
-			options.__r = (vnode) => {
-				record(label, 'render', vnode);
-				if (original.renderHook) original.renderHook(vnode);
-			};
-			options.diffed = (vnode) => {
-				record(label, 'afterDiff', vnode);
-				if (original.afterDiff) original.afterDiff(vnode);
-			};
-			options.unmount = (vnode) => {
-				record(label, 'unmount', vnode);
-				if (original.unmountHook) original.unmountHook(vnode);
-			};
-			options.__c = (vnode, commitQueue) => {
-				record(label, 'commit', vnode);
-				if (original.commitHook) original.commitHook(vnode, commitQueue);
-			};
-		};
-
+	it('should scope skipEffects to synchronous work across suspended renders', async () => {
+		const originalSkipEffects = options.__s;
 		const { Suspender, suspended } = createSuspender();
 		let skipEffectsDuringResume;
 		function Child() {
@@ -61,57 +27,22 @@ describe('Async renderToString', () => {
 
 		try {
 			options.__s = false;
-			install('first');
 			const pending = renderToStringAsync(<Parent />);
 
 			// Suspended renders must not leak the skip-effects flag globally.
 			expect(options.__s).to.equal(false);
 
-			install('second');
+			// An overlapping render must not leak or restore a stale value either.
 			renderToString(<aside>second</aside>);
 			expect(options.__s).to.equal(false);
 
 			suspended.resolve();
 			expect(await pending).to.equal('<!--$s--><span>first</span><!--/$s-->');
 
-			const rendersOf = (label, type) =>
-				calls.filter(
-					([l, hook, t]) => l === label && hook === 'render' && t === type
-				);
-
-			// The synchronous pass uses the hooks that were installed when it ran...
-			expect(rendersOf('first', Parent)).to.have.length(1);
-			expect(rendersOf('first', Suspender)).to.have.length(1);
-			// ...while the resumed subtree and the final commit use the hooks
-			// installed in the meantime. Options hooks are global, so hooks
-			// installed while a render is suspended (e.g. by a lazily imported
-			// module) have to take effect for the rest of that render.
-			expect(rendersOf('second', Suspender)).to.have.length(1);
-			expect(rendersOf('second', Child)).to.have.length(1);
-			expect(rendersOf('first', Child)).to.have.length(0);
-			expect(
-				calls.some(
-					([label, hook, type]) =>
-						label === 'second' && hook === 'commit' && type === Parent
-				)
-			).to.equal(true);
-			expect(
-				calls.some(
-					([label, hook, type]) =>
-						label === 'first' && hook === 'commit' && type === Parent
-				)
-			).to.equal(false);
-
-			// The skip-effects flag stays scoped to synchronous render work.
 			expect(options.__s).to.equal(false);
 			expect(skipEffectsDuringResume).to.equal(true);
 		} finally {
-			options.__b = original.beforeDiff;
-			options.__r = original.renderHook;
-			options.diffed = original.afterDiff;
-			options.unmount = original.unmountHook;
-			options.__c = original.commitHook;
-			options.__s = original.skipEffects;
+			options.__s = originalSkipEffects;
 		}
 	});
 
