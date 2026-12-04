@@ -475,8 +475,10 @@ function _renderToString(
 					rendered.props.tpl == null;
 				rendered = isTopLevelFragment ? rendered.props.children : rendered;
 
+				const suspendedBefore = countSuspended(renderer);
+				let result;
 				try {
-					return _renderToString(
+					return (result = _renderToString(
 						rendered,
 						context,
 						isSvgMode,
@@ -485,7 +487,7 @@ function _renderToString(
 						asyncMode,
 						false,
 						hooks
-					);
+					));
 				} catch (err) {
 					if (isRecoverable(err)) throw err;
 					if (type.getDerivedStateFromError) {
@@ -511,7 +513,7 @@ function _renderToString(
 							rendered.props.tpl == null;
 						rendered = isTopLevelFragment ? rendered.props.children : rendered;
 
-						return _renderToString(
+						return (result = _renderToString(
 							rendered,
 							context,
 							isSvgMode,
@@ -520,14 +522,23 @@ function _renderToString(
 							asyncMode,
 							renderer,
 							hooks
-						);
+						));
 					}
 
 					return EMPTY_STR;
 				} finally {
 					if (hooks.afterDiff) hooks.afterDiff(vnode);
 
-					if (hooks.unmountHook) hooks.unmountHook(vnode);
+					if (hooks.unmountHook) {
+						unmountWhenSettled(
+							vnode,
+							result,
+							asyncMode,
+							renderer,
+							suspendedBefore,
+							hooks
+						);
+					}
 				}
 			}
 		}
@@ -565,6 +576,7 @@ function _renderToString(
 				);
 			});
 
+		const suspendedBefore = countSuspended(renderer);
 		try {
 			// Recurse into children before invoking the after-diff hook
 			const str = _renderToString(
@@ -579,9 +591,17 @@ function _renderToString(
 			);
 
 			if (hooks.afterDiff) hooks.afterDiff(vnode);
-			// when we are dealing with suspense we can't do this...
 
-			if (hooks.unmountHook) hooks.unmountHook(vnode);
+			if (hooks.unmountHook) {
+				unmountWhenSettled(
+					vnode,
+					str,
+					asyncMode,
+					renderer,
+					suspendedBefore,
+					hooks
+				);
+			}
 
 			if (asyncMode && recover && typeof str != 'string') {
 				return resolveRenderResult(str).catch(recover);
@@ -855,6 +875,71 @@ function isSignal(x) {
 		typeof x.peek === 'function' &&
 		'value' in x
 	);
+}
+
+/**
+ * @param {RendererState | undefined | false} renderer
+ * @returns {number}
+ */
+function countSuspended(renderer) {
+	return renderer && renderer.suspended ? renderer.suspended.length : 0;
+}
+
+/**
+ * Integrations use `options.unmount` to release per-component state, such as
+ * signal subscriptions. Only call it once everything rendered below `vnode`
+ * has settled, so a suspended descendant doesn't resume against state that
+ * was already torn down.
+ * @param {VNode} vnode
+ * @param {any} result What rendering the children of `vnode` returned
+ * @param {boolean} asyncMode
+ * @param {RendererState | undefined | false} renderer
+ * @param {number} suspendedBefore Pending boundaries before the children rendered
+ * @param {CapturedHooks} hooks
+ */
+function unmountWhenSettled(
+	vnode,
+	result,
+	asyncMode,
+	renderer,
+	suspendedBefore,
+	hooks
+) {
+	const unmount = () => hooks.unmountHook(vnode);
+	const pending = asyncMode && result != null && typeof result != 'string';
+	const streamed = countSuspended(renderer) > suspendedBefore;
+	if (!pending && !streamed) return unmount();
+
+	// A streamed boundary can suspend again or reveal nested boundaries when
+	// it retries, so keep waiting until none below `vnode` are left.
+	const awaited = new Set();
+	const settleStreamed = () => {
+		const below = renderer.suspended.filter(
+			(s) => !awaited.has(s) && isDescendant(s.vnode, vnode)
+		);
+		if (!below.length) return;
+		below.forEach((s) => awaited.add(s));
+		return Promise.all(below.map((s) => s.promise)).then(
+			settleStreamed,
+			settleStreamed
+		);
+	};
+
+	Promise.resolve(pending && resolveRenderResult(result))
+		.then(streamed && settleStreamed)
+		.then(unmount, unmount);
+}
+
+/**
+ * @param {VNode | null | undefined} vnode
+ * @param {VNode} ancestor
+ * @returns {boolean}
+ */
+function isDescendant(vnode, ancestor) {
+	for (; vnode; vnode = vnode[PARENT]) {
+		if (vnode === ancestor) return true;
+	}
+	return false;
 }
 
 /** Resolve the mixed result owned by an async Suspense boundary. */

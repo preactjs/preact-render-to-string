@@ -1,6 +1,6 @@
 import { renderToString, renderToStringAsync } from '../../src/index.js';
 import { version } from 'preact/package.json';
-import { h, Fragment, options } from 'preact';
+import { h, Fragment, Component, options } from 'preact';
 import { Suspense, useId, lazy, createContext } from 'preact/compat';
 import { expect, describe, it } from 'vitest';
 import { createSuspender } from '../utils.jsx';
@@ -662,6 +662,98 @@ describe('Async renderToString', () => {
 				</div>
 			);
 			expect(rendered).to.equal('<div>foo</div>');
+		});
+	});
+
+	describe('options.unmount', () => {
+		const withUnmountSpy = async (type, fn) => {
+			const events = [];
+			const prev = options.unmount;
+			options.unmount = (vnode) => {
+				if (vnode.type === type) events.push('unmount');
+				if (prev) prev(vnode);
+			};
+			try {
+				await fn(events);
+			} finally {
+				options.unmount = prev;
+			}
+			return events;
+		};
+
+		it('should wait for suspended descendants before unmounting an ancestor', async () => {
+			const { Suspender, suspended } = createSuspender();
+			let events;
+			function Inner() {
+				events.push('render');
+				return <p>done</p>;
+			}
+			function Outer() {
+				return (
+					<Suspense fallback={null}>
+						<Suspender>
+							<Inner />
+						</Suspender>
+					</Suspense>
+				);
+			}
+
+			await withUnmountSpy(Outer, async (e) => {
+				events = e;
+				const promise = renderToStringAsync(<Outer />);
+				expect(events).to.deep.equal([]);
+				suspended.resolve();
+				expect(await promise).to.equal('<!--$s--><p>done</p><!--/$s-->');
+				await wait(0);
+			});
+			expect(events).to.deep.equal(['render', 'unmount']);
+		});
+
+		it('should wait for suspended descendants of an error boundary', async () => {
+			const { Suspender, suspended } = createSuspender();
+			let events;
+			function Inner() {
+				events.push('render');
+				return <p>done</p>;
+			}
+			class Boundary extends Component {
+				componentDidCatch() {}
+				render() {
+					return (
+						<Suspense fallback={null}>
+							<Suspender>
+								<Inner />
+							</Suspender>
+						</Suspense>
+					);
+				}
+			}
+
+			const prevErrorBoundaries = options.errorBoundaries;
+			options.errorBoundaries = true;
+			try {
+				await withUnmountSpy(Boundary, async (e) => {
+					events = e;
+					const promise = renderToStringAsync(<Boundary />);
+					expect(events).to.deep.equal([]);
+					suspended.resolve();
+					expect(await promise).to.equal('<!--$s--><p>done</p><!--/$s-->');
+					await wait(0);
+				});
+			} finally {
+				options.errorBoundaries = prevErrorBoundaries;
+			}
+			expect(events).to.deep.equal(['render', 'unmount']);
+		});
+
+		it('should unmount synchronously when nothing suspended', async () => {
+			function Outer() {
+				return <p>done</p>;
+			}
+			const events = await withUnmountSpy(Outer, async () => {
+				await renderToStringAsync(<Outer />);
+			});
+			expect(events).to.deep.equal(['unmount']);
 		});
 	});
 });

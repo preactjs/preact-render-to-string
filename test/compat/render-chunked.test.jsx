@@ -1,4 +1,4 @@
-import { h } from 'preact';
+import { h, options } from 'preact';
 import { version } from 'preact/package.json';
 import { expect, describe, it } from 'vitest';
 import { Suspense } from 'preact/compat';
@@ -497,6 +497,52 @@ describe('renderToChunks', () => {
 		expect(result).to.deep.equal([
 			'<!DOCTYPE html><html><body><p>ready</p></body></html>'
 		]);
+	});
+
+	it('should wait for streamed boundaries below an ancestor before unmounting it', async () => {
+		const outer = createSuspender();
+		const nested = createSuspender();
+		const events = [];
+		function Inner() {
+			events.push('render');
+			return <p>done</p>;
+		}
+		function Outer() {
+			return (
+				<div>
+					<Suspense fallback="loading...">
+						<outer.Suspender>
+							<Suspense fallback="loading nested...">
+								<nested.Suspender>
+									<Inner />
+								</nested.Suspender>
+							</Suspense>
+						</outer.Suspender>
+					</Suspense>
+				</div>
+			);
+		}
+
+		const prev = options.unmount;
+		options.unmount = (vnode) => {
+			if (vnode.type === Outer) events.push('unmount');
+			if (prev) prev(vnode);
+		};
+		try {
+			const promise = renderToChunks(<Outer />, { onWrite: () => {} });
+			expect(events).to.deep.equal([]);
+			outer.suspended.resolve();
+			await outer.suspended.promise;
+			await new Promise((r) => setTimeout(r, 0));
+			// The retry revealed a nested boundary that is still pending.
+			expect(events).to.deep.equal([]);
+			nested.suspended.resolve();
+			await promise;
+			await new Promise((r) => setTimeout(r, 0));
+		} finally {
+			options.unmount = prev;
+		}
+		expect(events).to.deep.equal(['render', 'unmount']);
 	});
 });
 
