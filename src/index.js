@@ -209,9 +209,10 @@ function countSuspended(renderer) {
 
 /**
  * Unmount a component whose subtree is done. In async and streaming renders,
- * one with a pending boundary below it waits for the end of the render.
- * Deferring too much is harmless, so this only checks whether the subtree
- * returned something pending or registered a streamed boundary.
+ * one with a pending boundary below it waits for the end of the render, and
+ * so do class instances, which a retry can render again. Deferring too much
+ * is harmless, so this only checks whether the subtree returned something
+ * pending or registered a streamed boundary.
  * @param {VNode} vnode
  * @param {any} component
  * @param {any} result What rendering the children returned
@@ -229,7 +230,9 @@ function unmountOrDefer(
 ) {
 	if (
 		hooks.unmounts &&
-		(typeof result != 'string' || countSuspended(renderer) != suspendedBefore)
+		(typeof result != 'string' ||
+			countSuspended(renderer) != suspendedBefore ||
+			(component && component.render))
 	) {
 		deferUnmount(vnode, component, hooks);
 	} else {
@@ -260,14 +263,15 @@ function deferUnmount(vnode, component, hooks) {
  * @returns {{ error: any } | undefined} The first error a hook threw
  */
 function flushUnmounts(hooks) {
+	// Retries still in flight belong to output that was already settled.
+	hooks.done = true;
 	const list = hooks.unmounts;
 	if (!list) return;
-	// Anything that still renders after this unmounts right away.
 	hooks.unmounts = hooks.deferred = undefined;
 
 	let failure;
 	withSkipEffects(() => {
-		// In the order they finished, so children come before their parents.
+		// In the order they were deferred.
 		for (let i = 0; i < list.length; i += 2) {
 			const vnode = list[i];
 			const component = list[i + 1];
@@ -661,16 +665,18 @@ function _renderToString(
 			((error) => {
 				if (!isRecoverable(error)) throw error;
 				const renderFallback = () =>
-					_renderToString(
-						props.fallback,
-						context,
-						isSvgMode,
-						selectValue,
-						vnode,
-						asyncMode,
-						renderer,
-						hooks
-					);
+					hooks.done
+						? EMPTY_STR
+						: _renderToString(
+								props.fallback,
+								context,
+								isSvgMode,
+								selectValue,
+								vnode,
+								asyncMode,
+								renderer,
+								hooks
+							);
 				return wrapWithSuspenseMarkers(
 					asyncMode
 						? renderAsyncFallback(renderFallback)
@@ -680,6 +686,7 @@ function _renderToString(
 			});
 
 		const suspendedBefore = countSuspended(renderer);
+		let unmounted = false;
 		try {
 			// Recurse into children before invoking the after-diff hook
 			const str = _renderToString(
@@ -696,6 +703,7 @@ function _renderToString(
 			if (hooks.afterDiff) hooks.afterDiff(vnode);
 
 			if (hooks.unmountHook) {
+				unmounted = true;
 				unmountOrDefer(vnode, component, str, renderer, suspendedBefore, hooks);
 			}
 
@@ -710,7 +718,7 @@ function _renderToString(
 			return str;
 		} catch (error) {
 			// Whatever handles this renders the subtree again with new instances.
-			if (hooks.unmounts) deferUnmount(vnode, component, hooks);
+			if (hooks.unmounts && !unmounted) deferUnmount(vnode, component, hooks);
 
 			if (isRecoverable(error)) {
 				if (!recover) throw error;
@@ -755,6 +763,8 @@ function _renderToString(
 			const owner = type === Fragment && parent[COMPONENT];
 			const mask = owner && owner[MASK];
 			const renderNestedChildren = () => {
+				// The render already settled, e.g. a sibling failed it.
+				if (hooks.done) return EMPTY_STR;
 				if (mask) mask[1] = 0;
 				try {
 					const result = withSkipEffects(() =>

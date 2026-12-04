@@ -49,6 +49,8 @@ interface CapturedHooks {
 	unmounts?: any[];
 	/** Component instances already in `unmounts`. */
 	deferred?: Set<any>;
+	/** Set once an async or streaming render has settled and unmounted. */
+	done?: boolean;
 }
 
 interface RenderToChunksOptions {

@@ -737,8 +737,19 @@ describe('Async renderToString', () => {
 				}
 				return <p>leaf</p>;
 			}
+			// A retry of Owner's children renders the same Sibling instance again.
+			class Sibling extends Component {
+				render() {
+					return <b>sibling</b>;
+				}
+			}
 			function Owner() {
-				return <Leaf />;
+				return (
+					<Fragment>
+						<Sibling />
+						<Leaf />
+					</Fragment>
+				);
 			}
 			const Shared = () => <i>shared</i>;
 			const shared = <Shared />;
@@ -808,6 +819,75 @@ describe('Async renderToString', () => {
 			} finally {
 				options.unmount = prev;
 			}
+		});
+
+		it('should call a throwing options.unmount once per instance', async () => {
+			const prev = options.unmount;
+			let calls = 0;
+			options.unmount = (vnode) => {
+				if (vnode.type === App) {
+					calls++;
+					throw new Error('unmount failed');
+				}
+			};
+			function App() {
+				return <p>done</p>;
+			}
+			try {
+				await expect(renderToStringAsync(<App />)).rejects.toThrow(
+					'unmount failed'
+				);
+			} finally {
+				options.unmount = prev;
+			}
+			expect(calls).to.equal(1);
+		});
+
+		it('should not render retries after the render settled', async () => {
+			const slow = createSuspender();
+			let fastThrown = false;
+			const fast = Promise.resolve();
+			function Fast() {
+				if (!fastThrown) {
+					fastThrown = true;
+					throw fast;
+				}
+				throw new Error('failed');
+			}
+			function Slow() {
+				return <p>slow</p>;
+			}
+			const Pass = ({ children }) => children;
+
+			let settled = false;
+			let late = 0;
+			const prev = options.__r;
+			options.__r = (vnode) => {
+				if (settled) late++;
+				if (prev) prev(vnode);
+			};
+			try {
+				await expect(
+					renderToStringAsync(
+						<div>
+							<Pass>
+								<slow.Suspender>
+									<Slow />
+								</slow.Suspender>
+							</Pass>
+							<Pass>
+								<Fast />
+							</Pass>
+						</div>
+					)
+				).rejects.toThrow('failed');
+				settled = true;
+				slow.suspended.resolve();
+				await wait(0);
+			} finally {
+				options.__r = prev;
+			}
+			expect(late).to.equal(0);
 		});
 	});
 });
