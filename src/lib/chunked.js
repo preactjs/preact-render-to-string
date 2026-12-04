@@ -66,6 +66,8 @@ export async function renderToChunks(
 	} finally {
 		for (const pending of renderer.suspended)
 			finishPending(pending, pending.resolve);
+		const unmounted = renderer.flushUnmounts && renderer.flushUnmounts();
+		if (unmounted) renderer.reportError(unmounted.error);
 	}
 }
 

@@ -1,6 +1,6 @@
 import { renderToString, renderToStringAsync } from '../../src/index.js';
 import { version } from 'preact/package.json';
-import { h, Fragment, options } from 'preact';
+import { h, Fragment, Component, options } from 'preact';
 import { Suspense, useId, lazy, createContext } from 'preact/compat';
 import { expect, describe, it } from 'vitest';
 import { createSuspender } from '../utils.jsx';
@@ -662,6 +662,232 @@ describe('Async renderToString', () => {
 				</div>
 			);
 			expect(rendered).to.equal('<div>foo</div>');
+		});
+	});
+
+	describe('options.unmount', () => {
+		// Records every component instance that renders and every one that is
+		// unmounted, along with the order of unmount and commit calls.
+		const spy = async (fn) => {
+			const prev = {
+				render: options.__r,
+				unmount: options.unmount,
+				commit: options.__c
+			};
+			const rendered = [];
+			const unmounted = [];
+			const events = [];
+			options.__r = (vnode) => {
+				rendered.push(vnode.__c);
+				if (prev.render) prev.render(vnode);
+			};
+			options.unmount = (vnode) => {
+				if (vnode.__c) unmounted.push(vnode.__c);
+				events.push('unmount ' + (vnode.type.name || vnode.type));
+				if (prev.unmount) prev.unmount(vnode);
+			};
+			options.__c = (vnode, queue) => {
+				events.push('commit');
+				if (prev.commit) prev.commit(vnode, queue);
+			};
+			try {
+				await fn(events);
+			} finally {
+				options.__r = prev.render;
+				options.unmount = prev.unmount;
+				options.__c = prev.commit;
+			}
+			return { rendered: [...new Set(rendered)], unmounted, events };
+		};
+
+		it('should unmount ancestors after their suspended descendants rendered', async () => {
+			const { Suspender, suspended } = createSuspender();
+			function Inner() {
+				return <p>done</p>;
+			}
+			function Outer() {
+				return (
+					<Suspense fallback={null}>
+						<Suspender>
+							<Inner />
+						</Suspender>
+					</Suspense>
+				);
+			}
+
+			const { events } = await spy(async (events) => {
+				const promise = renderToStringAsync(<Outer />);
+				expect(events).to.deep.equal([]);
+				suspended.resolve();
+				expect(await promise).to.equal('<!--$s--><p>done</p><!--/$s-->');
+			});
+			expect(events.indexOf('unmount Inner')).to.be.lessThan(
+				events.indexOf('unmount Outer')
+			);
+			expect(events[events.length - 1]).to.equal('commit');
+		});
+
+		it('should unmount every instance once, including ones that suspended', async () => {
+			let thrown = false;
+			const wait = Promise.resolve();
+			function Leaf() {
+				if (!thrown) {
+					thrown = true;
+					throw wait;
+				}
+				return <p>leaf</p>;
+			}
+			// A retry of Owner's children renders the same Sibling instance again.
+			class Sibling extends Component {
+				render() {
+					return <b>sibling</b>;
+				}
+			}
+			function Owner() {
+				return (
+					<Fragment>
+						<Sibling />
+						<Leaf />
+					</Fragment>
+				);
+			}
+			const Shared = () => <i>shared</i>;
+			const shared = <Shared />;
+			function Root() {
+				return (
+					<div>
+						{shared}
+						<Owner />
+						{shared}
+					</div>
+				);
+			}
+
+			const { rendered, unmounted } = await spy(async () => {
+				expect(await renderToStringAsync(<Root />)).to.contain('<p>leaf</p>');
+			});
+			// Each rendered instance is unmounted exactly once.
+			expect(rendered.length).to.be.greaterThan(4);
+			expect(unmounted).to.have.length(rendered.length);
+			expect(rendered.every((c) => unmounted.includes(c))).to.equal(true);
+		});
+
+		it('should unmount error boundaries after their suspended descendants', async () => {
+			const { Suspender, suspended } = createSuspender();
+			class Boundary extends Component {
+				componentDidCatch() {}
+				render() {
+					return (
+						<Suspense fallback={null}>
+							<Suspender>
+								<p>done</p>
+							</Suspender>
+						</Suspense>
+					);
+				}
+			}
+
+			const prevErrorBoundaries = options.errorBoundaries;
+			options.errorBoundaries = true;
+			try {
+				const { events } = await spy(async () => {
+					const promise = renderToStringAsync(<Boundary />);
+					suspended.resolve();
+					await promise;
+				});
+				expect(events.filter((e) => e === 'unmount Boundary')).to.have.length(
+					1
+				);
+				expect(events.indexOf('unmount Suspender')).to.be.lessThan(
+					events.indexOf('unmount Boundary')
+				);
+			} finally {
+				options.errorBoundaries = prevErrorBoundaries;
+			}
+		});
+
+		it('should reject with an error thrown from options.unmount', async () => {
+			const prev = options.unmount;
+			options.unmount = () => {
+				throw new Error('unmount failed');
+			};
+			try {
+				const App = () => <p>done</p>;
+				await expect(renderToStringAsync(<App />)).rejects.toThrow(
+					'unmount failed'
+				);
+			} finally {
+				options.unmount = prev;
+			}
+		});
+
+		it('should call a throwing options.unmount once per instance', async () => {
+			const prev = options.unmount;
+			let calls = 0;
+			options.unmount = (vnode) => {
+				if (vnode.type === App) {
+					calls++;
+					throw new Error('unmount failed');
+				}
+			};
+			function App() {
+				return <p>done</p>;
+			}
+			try {
+				await expect(renderToStringAsync(<App />)).rejects.toThrow(
+					'unmount failed'
+				);
+			} finally {
+				options.unmount = prev;
+			}
+			expect(calls).to.equal(1);
+		});
+
+		it('should not render retries after the render settled', async () => {
+			const slow = createSuspender();
+			let fastThrown = false;
+			const fast = Promise.resolve();
+			function Fast() {
+				if (!fastThrown) {
+					fastThrown = true;
+					throw fast;
+				}
+				throw new Error('failed');
+			}
+			function Slow() {
+				return <p>slow</p>;
+			}
+			const Pass = ({ children }) => children;
+
+			let settled = false;
+			let late = 0;
+			const prev = options.__r;
+			options.__r = (vnode) => {
+				if (settled) late++;
+				if (prev) prev(vnode);
+			};
+			try {
+				await expect(
+					renderToStringAsync(
+						<div>
+							<Pass>
+								<slow.Suspender>
+									<Slow />
+								</slow.Suspender>
+							</Pass>
+							<Pass>
+								<Fast />
+							</Pass>
+						</div>
+					)
+				).rejects.toThrow('failed');
+				settled = true;
+				slow.suspended.resolve();
+				await wait(0);
+			} finally {
+				options.__r = prev;
+			}
+			expect(late).to.equal(0);
 		});
 	});
 });
