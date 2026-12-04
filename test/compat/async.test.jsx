@@ -666,26 +666,43 @@ describe('Async renderToString', () => {
 	});
 
 	describe('options.unmount', () => {
-		const withUnmountSpy = async (type, fn) => {
+		// Records every component instance that renders and every one that is
+		// unmounted, along with the order of unmount and commit calls.
+		const spy = async (fn) => {
+			const prev = {
+				render: options.__r,
+				unmount: options.unmount,
+				commit: options.__c
+			};
+			const rendered = [];
+			const unmounted = [];
 			const events = [];
-			const prev = options.unmount;
+			options.__r = (vnode) => {
+				rendered.push(vnode.__c);
+				if (prev.render) prev.render(vnode);
+			};
 			options.unmount = (vnode) => {
-				if (vnode.type === type) events.push('unmount');
-				if (prev) prev(vnode);
+				if (vnode.__c) unmounted.push(vnode.__c);
+				events.push('unmount ' + (vnode.type.name || vnode.type));
+				if (prev.unmount) prev.unmount(vnode);
+			};
+			options.__c = (vnode, queue) => {
+				events.push('commit');
+				if (prev.commit) prev.commit(vnode, queue);
 			};
 			try {
 				await fn(events);
 			} finally {
-				options.unmount = prev;
+				options.__r = prev.render;
+				options.unmount = prev.unmount;
+				options.__c = prev.commit;
 			}
-			return events;
+			return { rendered: [...new Set(rendered)], unmounted, events };
 		};
 
-		it('should wait for suspended descendants before unmounting an ancestor', async () => {
+		it('should unmount ancestors after their suspended descendants rendered', async () => {
 			const { Suspender, suspended } = createSuspender();
-			let events;
 			function Inner() {
-				events.push('render');
 				return <p>done</p>;
 			}
 			function Outer() {
@@ -698,31 +715,61 @@ describe('Async renderToString', () => {
 				);
 			}
 
-			await withUnmountSpy(Outer, async (e) => {
-				events = e;
+			const { events } = await spy(async (events) => {
 				const promise = renderToStringAsync(<Outer />);
 				expect(events).to.deep.equal([]);
 				suspended.resolve();
 				expect(await promise).to.equal('<!--$s--><p>done</p><!--/$s-->');
-				await wait(0);
 			});
-			expect(events).to.deep.equal(['render', 'unmount']);
+			expect(events.indexOf('unmount Inner')).to.be.lessThan(
+				events.indexOf('unmount Outer')
+			);
+			expect(events[events.length - 1]).to.equal('commit');
 		});
 
-		it('should wait for suspended descendants of an error boundary', async () => {
-			const { Suspender, suspended } = createSuspender();
-			let events;
-			function Inner() {
-				events.push('render');
-				return <p>done</p>;
+		it('should unmount every instance once, including ones that suspended', async () => {
+			let thrown = false;
+			const wait = Promise.resolve();
+			function Leaf() {
+				if (!thrown) {
+					thrown = true;
+					throw wait;
+				}
+				return <p>leaf</p>;
 			}
+			function Owner() {
+				return <Leaf />;
+			}
+			const Shared = () => <i>shared</i>;
+			const shared = <Shared />;
+			function Root() {
+				return (
+					<div>
+						{shared}
+						<Owner />
+						{shared}
+					</div>
+				);
+			}
+
+			const { rendered, unmounted } = await spy(async () => {
+				expect(await renderToStringAsync(<Root />)).to.contain('<p>leaf</p>');
+			});
+			// Each rendered instance is unmounted exactly once.
+			expect(rendered.length).to.be.greaterThan(4);
+			expect(unmounted).to.have.length(rendered.length);
+			expect(rendered.every((c) => unmounted.includes(c))).to.equal(true);
+		});
+
+		it('should unmount error boundaries after their suspended descendants', async () => {
+			const { Suspender, suspended } = createSuspender();
 			class Boundary extends Component {
 				componentDidCatch() {}
 				render() {
 					return (
 						<Suspense fallback={null}>
 							<Suspender>
-								<Inner />
+								<p>done</p>
 							</Suspender>
 						</Suspense>
 					);
@@ -732,28 +779,35 @@ describe('Async renderToString', () => {
 			const prevErrorBoundaries = options.errorBoundaries;
 			options.errorBoundaries = true;
 			try {
-				await withUnmountSpy(Boundary, async (e) => {
-					events = e;
+				const { events } = await spy(async () => {
 					const promise = renderToStringAsync(<Boundary />);
-					expect(events).to.deep.equal([]);
 					suspended.resolve();
-					expect(await promise).to.equal('<!--$s--><p>done</p><!--/$s-->');
-					await wait(0);
+					await promise;
 				});
+				expect(events.filter((e) => e === 'unmount Boundary')).to.have.length(
+					1
+				);
+				expect(events.indexOf('unmount Suspender')).to.be.lessThan(
+					events.indexOf('unmount Boundary')
+				);
 			} finally {
 				options.errorBoundaries = prevErrorBoundaries;
 			}
-			expect(events).to.deep.equal(['render', 'unmount']);
 		});
 
-		it('should unmount synchronously when nothing suspended', async () => {
-			function Outer() {
-				return <p>done</p>;
+		it('should reject with an error thrown from options.unmount', async () => {
+			const prev = options.unmount;
+			options.unmount = () => {
+				throw new Error('unmount failed');
+			};
+			try {
+				const App = () => <p>done</p>;
+				await expect(renderToStringAsync(<App />)).rejects.toThrow(
+					'unmount failed'
+				);
+			} finally {
+				options.unmount = prev;
 			}
-			const events = await withUnmountSpy(Outer, async () => {
-				await renderToStringAsync(<Outer />);
-			});
-			expect(events).to.deep.equal(['unmount']);
 		});
 	});
 });

@@ -499,22 +499,32 @@ describe('renderToChunks', () => {
 		]);
 	});
 
-	it('should wait for streamed boundaries below an ancestor before unmounting it', async () => {
+	it('should unmount every instance once the stream is done', async () => {
 		const outer = createSuspender();
 		const nested = createSuspender();
-		const events = [];
-		function Inner() {
-			events.push('render');
-			return <p>done</p>;
+		let thrown = false;
+		const wait = Promise.resolve();
+		function Wait() {
+			if (!thrown) {
+				thrown = true;
+				throw wait;
+			}
+			return <p>waited</p>;
+		}
+		function Owner() {
+			return <Wait />;
 		}
 		function Outer() {
 			return (
 				<div>
 					<Suspense fallback="loading...">
+						<Owner />
+					</Suspense>
+					<Suspense fallback="loading...">
 						<outer.Suspender>
 							<Suspense fallback="loading nested...">
 								<nested.Suspender>
-									<Inner />
+									<p>nested</p>
 								</nested.Suspender>
 							</Suspense>
 						</outer.Suspender>
@@ -523,26 +533,36 @@ describe('renderToChunks', () => {
 			);
 		}
 
-		const prev = options.unmount;
+		const prev = { render: options.__r, unmount: options.unmount };
+		const rendered = new Set();
+		const unmounted = [];
+		let outerUnmounted = false;
+		options.__r = (vnode) => {
+			rendered.add(vnode.__c);
+			if (prev.render) prev.render(vnode);
+		};
 		options.unmount = (vnode) => {
-			if (vnode.type === Outer) events.push('unmount');
-			if (prev) prev(vnode);
+			if (vnode.__c) unmounted.push(vnode.__c);
+			if (vnode.type === Outer) outerUnmounted = true;
+			if (prev.unmount) prev.unmount(vnode);
 		};
 		try {
 			const promise = renderToChunks(<Outer />, { onWrite: () => {} });
-			expect(events).to.deep.equal([]);
 			outer.suspended.resolve();
 			await outer.suspended.promise;
 			await new Promise((r) => setTimeout(r, 0));
 			// The retry revealed a nested boundary that is still pending.
-			expect(events).to.deep.equal([]);
+			expect(outerUnmounted).to.equal(false);
 			nested.suspended.resolve();
 			await promise;
-			await new Promise((r) => setTimeout(r, 0));
 		} finally {
-			options.unmount = prev;
+			options.__r = prev.render;
+			options.unmount = prev.unmount;
 		}
-		expect(events).to.deep.equal(['render', 'unmount']);
+		expect(outerUnmounted).to.equal(true);
+		// Each rendered instance is unmounted exactly once.
+		expect(unmounted).to.have.length(rendered.size);
+		expect([...rendered].every((c) => unmounted.includes(c))).to.equal(true);
 	});
 });
 

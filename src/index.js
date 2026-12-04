@@ -103,6 +103,12 @@ function withSkipEffects(render) {
  */
 export function renderToString(vnode, context, _rendererState) {
 	const hooks = captureHooks();
+	if (_rendererState && hooks.unmountHook) {
+		// Streamed boundaries keep rendering after this returns, so unmount
+		// once the whole stream is done instead.
+		hooks.unmounts = [];
+		_rendererState.flushUnmounts = () => flushUnmounts(hooks);
+	}
 
 	try {
 		const rendered = withSkipEffects(() => {
@@ -152,7 +158,11 @@ export function renderToString(vnode, context, _rendererState) {
  */
 export async function renderToStringAsync(vnode, context) {
 	const hooks = captureHooks();
+	// Suspended subtrees resume after their ancestors have returned, so
+	// unmount everything once the whole render is done.
+	if (hooks.unmountHook) hooks.unmounts = [];
 
+	let html, unmounted;
 	try {
 		const rendered = withSkipEffects(() => {
 			const parent = h(Fragment, null);
@@ -173,8 +183,9 @@ export async function renderToStringAsync(vnode, context) {
 			);
 		});
 
-		return await resolveRenderResult(rendered);
+		html = await resolveRenderResult(rendered);
 	} finally {
+		unmounted = flushUnmounts(hooks);
 		// options._commit, we don't schedule any effects in this library right now,
 		// so we can pass an empty queue to this hook.
 		if (hooks.commitHook) {
@@ -182,6 +193,96 @@ export async function renderToStringAsync(vnode, context) {
 		}
 		EMPTY_ARR.length = 0;
 	}
+
+	// Only reached when the render succeeded, a failed one keeps its own error.
+	if (unmounted) throw unmounted.error;
+	return html;
+}
+
+/**
+ * @param {RendererState | undefined | false} renderer
+ * @returns {number}
+ */
+function countSuspended(renderer) {
+	return renderer && renderer.suspended ? renderer.suspended.length : 0;
+}
+
+/**
+ * Unmount a component whose subtree is done. In async and streaming renders,
+ * one with a pending boundary below it waits for the end of the render.
+ * Deferring too much is harmless, so this only checks whether the subtree
+ * returned something pending or registered a streamed boundary.
+ * @param {VNode} vnode
+ * @param {any} component
+ * @param {any} result What rendering the children returned
+ * @param {RendererState | undefined | false} renderer
+ * @param {number} suspendedBefore Pending boundaries before the children rendered
+ * @param {CapturedHooks} hooks
+ */
+function unmountOrDefer(
+	vnode,
+	component,
+	result,
+	renderer,
+	suspendedBefore,
+	hooks
+) {
+	if (
+		hooks.unmounts &&
+		(typeof result != 'string' || countSuspended(renderer) != suspendedBefore)
+	) {
+		deferUnmount(vnode, component, hooks);
+	} else {
+		hooks.unmountHook(vnode);
+	}
+}
+
+/**
+ * @param {VNode} vnode
+ * @param {any} component
+ * @param {CapturedHooks} hooks
+ */
+function deferUnmount(vnode, component, hooks) {
+	// Class instances are reused when the same vnode renders again, function
+	// components get a new one each time.
+	if (component && component.render) {
+		const deferred = hooks.deferred || (hooks.deferred = new Set());
+		if (deferred.has(component)) return;
+		deferred.add(component);
+	}
+	hooks.unmounts.push(vnode, component);
+}
+
+/**
+ * Call `options.unmount` for every component whose unmount was deferred to
+ * the end of the render, each with the instance it rendered with.
+ * @param {CapturedHooks} hooks
+ * @returns {{ error: any } | undefined} The first error a hook threw
+ */
+function flushUnmounts(hooks) {
+	const list = hooks.unmounts;
+	if (!list) return;
+	// Anything that still renders after this unmounts right away.
+	hooks.unmounts = hooks.deferred = undefined;
+
+	let failure;
+	withSkipEffects(() => {
+		// In the order they finished, so children come before their parents.
+		for (let i = 0; i < list.length; i += 2) {
+			const vnode = list[i];
+			const component = list[i + 1];
+			const current = vnode[COMPONENT];
+			vnode[COMPONENT] = component;
+			try {
+				hooks.unmountHook(vnode);
+			} catch (error) {
+				if (!failure) failure = { error };
+			} finally {
+				vnode[COMPONENT] = current;
+			}
+		}
+	});
+	return failure;
 }
 
 /**
@@ -449,6 +550,8 @@ function _renderToString(
 						if (asyncMode && error && typeof error.then == 'function') {
 							vnode._suspended = true;
 						}
+						// A retry renders a new instance, this one is done.
+						if (hooks.unmounts) deferUnmount(vnode, component, hooks);
 
 						throw error;
 					}
@@ -530,10 +633,10 @@ function _renderToString(
 					if (hooks.afterDiff) hooks.afterDiff(vnode);
 
 					if (hooks.unmountHook) {
-						unmountWhenSettled(
+						unmountOrDefer(
 							vnode,
+							component,
 							result,
-							asyncMode,
 							renderer,
 							suspendedBefore,
 							hooks
@@ -593,14 +696,7 @@ function _renderToString(
 			if (hooks.afterDiff) hooks.afterDiff(vnode);
 
 			if (hooks.unmountHook) {
-				unmountWhenSettled(
-					vnode,
-					str,
-					asyncMode,
-					renderer,
-					suspendedBefore,
-					hooks
-				);
+				unmountOrDefer(vnode, component, str, renderer, suspendedBefore, hooks);
 			}
 
 			if (asyncMode && recover && typeof str != 'string') {
@@ -613,6 +709,9 @@ function _renderToString(
 
 			return str;
 		} catch (error) {
+			// Whatever handles this renders the subtree again with new instances.
+			if (hooks.unmounts) deferUnmount(vnode, component, hooks);
+
 			if (isRecoverable(error)) {
 				if (!recover) throw error;
 				if (!renderer || asyncMode) return recover(error);
@@ -875,71 +974,6 @@ function isSignal(x) {
 		typeof x.peek === 'function' &&
 		'value' in x
 	);
-}
-
-/**
- * @param {RendererState | undefined | false} renderer
- * @returns {number}
- */
-function countSuspended(renderer) {
-	return renderer && renderer.suspended ? renderer.suspended.length : 0;
-}
-
-/**
- * Integrations use `options.unmount` to release per-component state, such as
- * signal subscriptions. Only call it once everything rendered below `vnode`
- * has settled, so a suspended descendant doesn't resume against state that
- * was already torn down.
- * @param {VNode} vnode
- * @param {any} result What rendering the children of `vnode` returned
- * @param {boolean} asyncMode
- * @param {RendererState | undefined | false} renderer
- * @param {number} suspendedBefore Pending boundaries before the children rendered
- * @param {CapturedHooks} hooks
- */
-function unmountWhenSettled(
-	vnode,
-	result,
-	asyncMode,
-	renderer,
-	suspendedBefore,
-	hooks
-) {
-	const unmount = () => hooks.unmountHook(vnode);
-	const pending = asyncMode && result != null && typeof result != 'string';
-	const streamed = countSuspended(renderer) > suspendedBefore;
-	if (!pending && !streamed) return unmount();
-
-	// A streamed boundary can suspend again or reveal nested boundaries when
-	// it retries, so keep waiting until none below `vnode` are left.
-	const awaited = new Set();
-	const settleStreamed = () => {
-		const below = renderer.suspended.filter(
-			(s) => !awaited.has(s) && isDescendant(s.vnode, vnode)
-		);
-		if (!below.length) return;
-		below.forEach((s) => awaited.add(s));
-		return Promise.all(below.map((s) => s.promise)).then(
-			settleStreamed,
-			settleStreamed
-		);
-	};
-
-	Promise.resolve(pending && resolveRenderResult(result))
-		.then(streamed && settleStreamed)
-		.then(unmount, unmount);
-}
-
-/**
- * @param {VNode | null | undefined} vnode
- * @param {VNode} ancestor
- * @returns {boolean}
- */
-function isDescendant(vnode, ancestor) {
-	for (; vnode; vnode = vnode[PARENT]) {
-		if (vnode === ancestor) return true;
-	}
-	return false;
 }
 
 /** Resolve the mixed result owned by an async Suspense boundary. */
