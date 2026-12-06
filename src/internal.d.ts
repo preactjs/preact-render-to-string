@@ -29,6 +29,8 @@ interface RendererState {
 	abortSignal?: AbortSignal | undefined;
 	onWrite: (str: string) => void;
 	onError?: RendererErrorHandler;
+	/** Runs the deferred `options.unmount` calls once the stream is done. */
+	flushUnmounts?: () => { error: any } | undefined;
 }
 
 interface CapturedHooks {
@@ -40,6 +42,15 @@ interface CapturedHooks {
 	commitHook?: (vnode: VNode, commitQueue: any[]) => void;
 	catchError?: (error: any, vnode: VNode) => void;
 	errorBoundaries?: boolean;
+	/**
+	 * Components to unmount at the end of an async or streaming render, as
+	 * `vnode, component` pairs.
+	 */
+	unmounts?: any[];
+	/** Component instances already in `unmounts`. */
+	deferred?: Set<any>;
+	/** Set once an async or streaming render has settled and unmounted. */
+	done?: boolean;
 }
 
 interface RenderToChunksOptions {

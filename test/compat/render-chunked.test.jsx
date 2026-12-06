@@ -1,4 +1,4 @@
-import { h } from 'preact';
+import { h, options } from 'preact';
 import { version } from 'preact/package.json';
 import { expect, describe, it } from 'vitest';
 import { Suspense } from 'preact/compat';
@@ -497,6 +497,72 @@ describe('renderToChunks', () => {
 		expect(result).to.deep.equal([
 			'<!DOCTYPE html><html><body><p>ready</p></body></html>'
 		]);
+	});
+
+	it('should unmount every instance once the stream is done', async () => {
+		const outer = createSuspender();
+		const nested = createSuspender();
+		let thrown = false;
+		const wait = Promise.resolve();
+		function Wait() {
+			if (!thrown) {
+				thrown = true;
+				throw wait;
+			}
+			return <p>waited</p>;
+		}
+		function Owner() {
+			return <Wait />;
+		}
+		function Outer() {
+			return (
+				<div>
+					<Suspense fallback="loading...">
+						<Owner />
+					</Suspense>
+					<Suspense fallback="loading...">
+						<outer.Suspender>
+							<Suspense fallback="loading nested...">
+								<nested.Suspender>
+									<p>nested</p>
+								</nested.Suspender>
+							</Suspense>
+						</outer.Suspender>
+					</Suspense>
+				</div>
+			);
+		}
+
+		const prev = { render: options.__r, unmount: options.unmount };
+		const rendered = new Set();
+		const unmounted = [];
+		let outerUnmounted = false;
+		options.__r = (vnode) => {
+			rendered.add(vnode.__c);
+			if (prev.render) prev.render(vnode);
+		};
+		options.unmount = (vnode) => {
+			if (vnode.__c) unmounted.push(vnode.__c);
+			if (vnode.type === Outer) outerUnmounted = true;
+			if (prev.unmount) prev.unmount(vnode);
+		};
+		try {
+			const promise = renderToChunks(<Outer />, { onWrite: () => {} });
+			outer.suspended.resolve();
+			await outer.suspended.promise;
+			await new Promise((r) => setTimeout(r, 0));
+			// The retry revealed a nested boundary that is still pending.
+			expect(outerUnmounted).to.equal(false);
+			nested.suspended.resolve();
+			await promise;
+		} finally {
+			options.__r = prev.render;
+			options.unmount = prev.unmount;
+		}
+		expect(outerUnmounted).to.equal(true);
+		// Each rendered instance is unmounted exactly once.
+		expect(unmounted).to.have.length(rendered.size);
+		expect([...rendered].every((c) => unmounted.includes(c))).to.equal(true);
 	});
 });
 
