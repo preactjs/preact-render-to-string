@@ -290,82 +290,6 @@ function flushUnmounts(hooks) {
 }
 
 /**
- * Render `rendered` again once the thenable a descendant threw resolves, and
- * again for every suspension after that. Used by async renders only.
- * @returns {Promise<any>}
- */
-function retrySuspended(
-	thenable,
-	rendered,
-	context,
-	isSvgMode,
-	selectValue,
-	vnode,
-	renderer,
-	hooks,
-	mask
-) {
-	const renderNestedChildren = () => {
-		// The render already settled, e.g. a sibling failed it.
-		if (hooks.done) return EMPTY_STR;
-		if (mask) mask[1] = 0;
-		try {
-			const result = withSkipEffects(() =>
-				_renderToString(
-					rendered,
-					context,
-					isSvgMode,
-					selectValue,
-					vnode,
-					true,
-					renderer,
-					hooks
-				)
-			);
-			return vnode._suspended ? wrapWithSuspenseMarkers(result) : result;
-		} catch (e) {
-			if (!e || typeof e.then != 'function') throw e;
-
-			return e.then(renderNestedChildren);
-		}
-	};
-
-	return thenable.then(renderNestedChildren);
-}
-
-/**
- * Render a function component, re-rendering it while a hook invalidates it
- * during rendering (up to 25 times) to allow "settling" of memoized states.
- * Note:
- *   This will need to be updated for Preact 11 to use internal.flags rather than component._dirty:
- *   https://github.com/preactjs/preact/blob/d4ca6fdb19bc715e49fd144e69f7296b2f4daa40/src/diff/component.js#L35-L44
- */
-function renderFunctionComponent(vnode, component, cctx, asyncMode, hooks) {
-	let rendered;
-	let count = 0;
-	while (isDirty(component) && count++ < 25) {
-		unsetDirty(component);
-
-		if (hooks.renderHook) hooks.renderHook(vnode);
-
-		try {
-			rendered = vnode.type.call(component, vnode.props, cctx);
-		} catch (error) {
-			if (asyncMode && error && typeof error.then == 'function') {
-				vnode._suspended = true;
-			}
-			// A retry renders a new instance, this one is done.
-			if (hooks.unmounts) deferUnmount(vnode, component, hooks);
-
-			throw error;
-		}
-	}
-
-	setDirty(component);
-	return rendered;
-}
-
-/**
  * @param {VNode} vnode
  * @param {Record<string, unknown>} context
  * @param {CapturedHooks} hooks
@@ -525,7 +449,8 @@ function _renderToString(
 		let cctx = context,
 			contextType,
 			rendered,
-			component;
+			component,
+			boundary;
 		if (type === Fragment) {
 			// Serialized precompiled JSX.
 			if ('tpl' in props) {
@@ -613,163 +538,42 @@ function _renderToString(
 					context
 				);
 
-				rendered = /**#__NOINLINE__**/ renderFunctionComponent(
-					vnode,
-					component,
-					cctx,
-					asyncMode,
-					hooks
-				);
+				// If a hook invokes setState() to invalidate the component during rendering,
+				// re-render it up to 25 times to allow "settling" of memoized states.
+				// Note:
+				//   This will need to be updated for Preact 11 to use internal.flags rather than component._dirty:
+				//   https://github.com/preactjs/preact/blob/d4ca6fdb19bc715e49fd144e69f7296b2f4daa40/src/diff/component.js#L35-L44
+				let count = 0;
+				while (isDirty(component) && count++ < 25) {
+					unsetDirty(component);
+
+					if (hooks.renderHook) hooks.renderHook(vnode);
+
+					try {
+						rendered = type.call(component, props, cctx);
+					} catch (error) {
+						if (asyncMode && error && typeof error.then == 'function') {
+							vnode._suspended = true;
+						}
+						// A retry renders a new instance, this one is done.
+						if (hooks.unmounts) deferUnmount(vnode, component, hooks);
+
+						throw error;
+					}
+				}
+
+				setDirty(component);
 			}
 
 			if (component.getChildContext != null) {
 				context = assign({}, context, component.getChildContext());
 			}
 
-			if (
+			// Function components can act as a boundary through `useErrorBoundary`,
+			// which installs `componentDidCatch` on the component while rendering
+			boundary =
 				hooks.errorBoundaries &&
-				// Function components can act as a boundary through `useErrorBoundary`,
-				// which installs `componentDidCatch` on the component while rendering
-				(isClassComponent
-					? type.getDerivedStateFromError || component.componentDidCatch
-					: component.componentDidCatch)
-			) {
-				// When a component returns a Fragment node we flatten it in core, so we
-				// need to mirror that logic here too
-				let isTopLevelFragment =
-					rendered != null &&
-					rendered.type === Fragment &&
-					rendered.key == null &&
-					rendered.props.tpl == null;
-				rendered = isTopLevelFragment ? rendered.props.children : rendered;
-
-				const catchError = (err) => {
-					if (isClassComponent && type.getDerivedStateFromError) {
-						component[NEXT_STATE] = type.getDerivedStateFromError(err);
-					}
-
-					// Function components are left dirty after rendering, reset that so
-					// we only re-render when `useErrorBoundary` actually updated its state
-					if (!isClassComponent) unsetDirty(component);
-
-					if (component.componentDidCatch) {
-						component.componentDidCatch(err, EMPTY_OBJ);
-					}
-
-					return isDirty(component);
-				};
-
-				const renderFallback = () => {
-					let fallback;
-					if (isClassComponent) {
-						fallback = renderClassComponent(vnode, context, hooks);
-						component = vnode[COMPONENT];
-					} else {
-						fallback = renderFunctionComponent(
-							vnode,
-							component,
-							cctx,
-							asyncMode,
-							hooks
-						);
-					}
-
-					let fallbackContext = context;
-					if (component.getChildContext != null) {
-						fallbackContext = assign({}, context, component.getChildContext());
-					}
-
-					let isTopLevelFragment =
-						fallback != null &&
-						fallback.type === Fragment &&
-						fallback.key == null &&
-						fallback.props.tpl == null;
-					fallback = isTopLevelFragment ? fallback.props.children : fallback;
-
-					return _renderToString(
-						fallback,
-						fallbackContext,
-						isSvgMode,
-						selectValue,
-						vnode,
-						asyncMode,
-						renderer,
-						hooks
-					);
-				};
-
-				const catchAsync = (pending) =>
-					resolveRenderResult(pending).catch((err) => {
-						if (
-							hooks.done ||
-							isRecoverable(err) ||
-							(err && typeof err.then == 'function')
-						) {
-							throw err;
-						}
-						return catchError(err)
-							? renderAsyncFallback(renderFallback)
-							: EMPTY_STR;
-					});
-
-				const suspendedBefore = countSuspended(renderer);
-				// While this is on the stack, errors below it skip the streaming
-				// renderer's error handling and come here
-				const catching = renderer && !asyncMode;
-				if (catching) hooks.boundaries = (hooks.boundaries || 0) + 1;
-				let result;
-				try {
-					result = _renderToString(
-						rendered,
-						context,
-						isSvgMode,
-						selectValue,
-						vnode,
-						asyncMode,
-						renderer,
-						hooks
-					);
-					if (catching) hooks.boundaries--;
-					if (asyncMode && typeof result != 'string') {
-						result = catchAsync(result);
-					}
-					return result;
-				} catch (err) {
-					if (catching) hooks.boundaries--;
-					if (isRecoverable(err)) throw err;
-					// Suspensions aren't errors, a Suspense above or a retry handles them
-					if (err && typeof err.then == 'function') {
-						if (!asyncMode) throw err;
-						return (result = catchAsync(
-							retrySuspended(
-								err,
-								rendered,
-								context,
-								isSvgMode,
-								selectValue,
-								vnode,
-								renderer,
-								hooks
-							)
-						));
-					}
-
-					return (result = catchError(err) ? renderFallback() : EMPTY_STR);
-				} finally {
-					if (hooks.afterDiff) hooks.afterDiff(vnode);
-
-					if (hooks.unmountHook) {
-						unmountOrDefer(
-							vnode,
-							component,
-							result,
-							renderer,
-							suspendedBefore,
-							hooks
-						);
-					}
-				}
-			}
+				(type.getDerivedStateFromError || component.componentDidCatch);
 		}
 
 		// When a component returns a Fragment node we flatten it in core, so we
@@ -807,7 +611,73 @@ function _renderToString(
 				);
 			});
 
+		const catchError =
+			boundary &&
+			((error) => {
+				if (type.getDerivedStateFromError) {
+					component[NEXT_STATE] = type.getDerivedStateFromError(error);
+				}
+				// Function components are left dirty after rendering, reset that so
+				// we only re-render when `useErrorBoundary` actually updated its state
+				if (!component.render) unsetDirty(component);
+				if (component.componentDidCatch) {
+					component.componentDidCatch(error, EMPTY_OBJ);
+				}
+
+				return (
+					isDirty(component) &&
+					(() => {
+						let fallback;
+						if (component.render) {
+							fallback = renderClassComponent(vnode, context, hooks);
+						} else {
+							if (hooks.renderHook) hooks.renderHook(vnode);
+							fallback = type.call(component, props, cctx);
+						}
+						if (
+							fallback != null &&
+							fallback.type === Fragment &&
+							fallback.key == null &&
+							fallback.props.tpl == null
+						) {
+							fallback = fallback.props.children;
+						}
+
+						return _renderToString(
+							fallback,
+							component.getChildContext != null
+								? assign({}, context, component.getChildContext())
+								: context,
+							isSvgMode,
+							selectValue,
+							vnode,
+							asyncMode,
+							renderer,
+							hooks
+						);
+					})
+				);
+			});
+
+		// Children that resume later in an async render can still throw
+		const recoverAsync =
+			recover ||
+			(catchError &&
+				asyncMode &&
+				((error) => {
+					if (hooks.done || !isCatchable(error)) throw error;
+					const renderFallback = catchError(error);
+					return renderFallback
+						? renderAsyncFallback(renderFallback)
+						: EMPTY_STR;
+				}));
+
 		const suspendedBefore = countSuspended(renderer);
+		// While this is on the stack, errors below it skip the streaming
+		// renderer's error handling and come here
+		const boundaries = hooks.boundaries;
+		const catching = catchError && renderer && !asyncMode;
+		if (catching) hooks.boundaries = (boundaries || 0) + 1;
 		let unmounted = false;
 		try {
 			// Recurse into children before invoking the after-diff hook
@@ -821,6 +691,7 @@ function _renderToString(
 				renderer,
 				hooks
 			);
+			if (catching) hooks.boundaries = boundaries;
 
 			if (hooks.afterDiff) hooks.afterDiff(vnode);
 
@@ -829,8 +700,8 @@ function _renderToString(
 				unmountOrDefer(vnode, component, str, renderer, suspendedBefore, hooks);
 			}
 
-			if (asyncMode && recover && typeof str != 'string') {
-				return resolveRenderResult(str).catch(recover);
+			if (asyncMode && recoverAsync && typeof str != 'string') {
+				return resolveRenderResult(str).catch(recoverAsync);
 			}
 
 			if (vnode._suspended) {
@@ -839,6 +710,28 @@ function _renderToString(
 
 			return str;
 		} catch (error) {
+			if (catching) hooks.boundaries = boundaries;
+			if (catchError && !unmounted && isCatchable(error)) {
+				let str = EMPTY_STR;
+				try {
+					const renderFallback = catchError(error);
+					if (renderFallback) str = renderFallback();
+				} finally {
+					if (hooks.afterDiff) hooks.afterDiff(vnode);
+					if (hooks.unmountHook) {
+						unmountOrDefer(
+							vnode,
+							component,
+							str,
+							renderer,
+							suspendedBefore,
+							hooks
+						);
+					}
+				}
+				return str;
+			}
+
 			// Whatever handles this renders the subtree again with new instances.
 			if (hooks.unmounts && !unmounted) deferUnmount(vnode, component, hooks);
 
@@ -846,14 +739,8 @@ function _renderToString(
 				if (!recover) throw error;
 				if (!renderer || asyncMode) return recover(error);
 			}
-			if (
-				hooks.boundaries &&
-				!isRecoverable(error) &&
-				!(error && typeof error.then == 'function')
-			) {
-				// An error boundary above renders its fallback for this
-				throw error;
-			}
+			// An error boundary above renders its fallback for this
+			if (hooks.boundaries && isCatchable(error)) throw error;
 			if (!asyncMode && renderer && renderer.onError) {
 				const onError = (error) => {
 					return renderer.onError(error, vnode, (child, parent) => {
@@ -891,18 +778,36 @@ function _renderToString(
 			// a Suspense, restart the boundary's useId counter so ids match a
 			// client that renders it in one go.
 			const owner = type === Fragment && parent[COMPONENT];
-			const retry = /**#__NOINLINE__**/ retrySuspended(
-				error,
-				rendered,
-				context,
-				isSvgMode,
-				selectValue,
-				vnode,
-				renderer,
-				hooks,
-				owner && owner[MASK]
-			);
-			return recover ? resolveRenderResult(retry).catch(recover) : retry;
+			const mask = owner && owner[MASK];
+			const renderNestedChildren = () => {
+				// The render already settled, e.g. a sibling failed it.
+				if (hooks.done) return EMPTY_STR;
+				if (mask) mask[1] = 0;
+				try {
+					const result = withSkipEffects(() =>
+						_renderToString(
+							rendered,
+							context,
+							isSvgMode,
+							selectValue,
+							vnode,
+							asyncMode,
+							renderer,
+							hooks
+						)
+					);
+					return vnode._suspended ? wrapWithSuspenseMarkers(result) : result;
+				} catch (e) {
+					if (!e || typeof e.then != 'function') throw e;
+
+					return e.then(renderNestedChildren);
+				}
+			};
+
+			const retry = error.then(renderNestedChildren);
+			return recoverAsync
+				? resolveRenderResult(retry).catch(recoverAsync)
+				: retry;
 		}
 	}
 
@@ -1109,6 +1014,11 @@ function resolveRenderResult(result) {
 				)
 			: value
 	);
+}
+
+/** Whether an error boundary handles `error`, suspensions go to Suspense */
+function isCatchable(error) {
+	return !isRecoverable(error) && !(error && typeof error.then == 'function');
 }
 
 function renderAsyncFallback(render) {
