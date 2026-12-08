@@ -290,6 +290,38 @@ function flushUnmounts(hooks) {
 }
 
 /**
+ * Render a function component, re-rendering it while a hook invalidates it
+ * during rendering (up to 25 times) to allow "settling" of memoized states.
+ * Note:
+ *   This will need to be updated for Preact 11 to use internal.flags rather than component._dirty:
+ *   https://github.com/preactjs/preact/blob/d4ca6fdb19bc715e49fd144e69f7296b2f4daa40/src/diff/component.js#L35-L44
+ */
+function renderFunctionComponent(vnode, component, cctx, asyncMode, hooks) {
+	let rendered;
+	let count = 0;
+	while (isDirty(component) && count++ < 25) {
+		unsetDirty(component);
+
+		if (hooks.renderHook) hooks.renderHook(vnode);
+
+		try {
+			rendered = vnode.type.call(component, vnode.props, cctx);
+		} catch (error) {
+			if (asyncMode && error && typeof error.then == 'function') {
+				vnode._suspended = true;
+			}
+			// A retry renders a new instance, this one is done.
+			if (hooks.unmounts) deferUnmount(vnode, component, hooks);
+
+			throw error;
+		}
+	}
+
+	setDirty(component);
+	return rendered;
+}
+
+/**
  * @param {VNode} vnode
  * @param {Record<string, unknown>} context
  * @param {CapturedHooks} hooks
@@ -537,31 +569,13 @@ function _renderToString(
 					context
 				);
 
-				// If a hook invokes setState() to invalidate the component during rendering,
-				// re-render it up to 25 times to allow "settling" of memoized states.
-				// Note:
-				//   This will need to be updated for Preact 11 to use internal.flags rather than component._dirty:
-				//   https://github.com/preactjs/preact/blob/d4ca6fdb19bc715e49fd144e69f7296b2f4daa40/src/diff/component.js#L35-L44
-				let count = 0;
-				while (isDirty(component) && count++ < 25) {
-					unsetDirty(component);
-
-					if (hooks.renderHook) hooks.renderHook(vnode);
-
-					try {
-						rendered = type.call(component, props, cctx);
-					} catch (error) {
-						if (asyncMode && error && typeof error.then == 'function') {
-							vnode._suspended = true;
-						}
-						// A retry renders a new instance, this one is done.
-						if (hooks.unmounts) deferUnmount(vnode, component, hooks);
-
-						throw error;
-					}
-				}
-
-				setDirty(component);
+				rendered = /**#__NOINLINE__**/ renderFunctionComponent(
+					vnode,
+					component,
+					cctx,
+					asyncMode,
+					hooks
+				);
 			}
 
 			if (component.getChildContext != null) {
@@ -569,9 +583,12 @@ function _renderToString(
 			}
 
 			if (
-				isClassComponent &&
 				hooks.errorBoundaries &&
-				(type.getDerivedStateFromError || component.componentDidCatch)
+				// Function components can act as a boundary through `useErrorBoundary`,
+				// which installs `componentDidCatch` on the component while rendering
+				(isClassComponent
+					? type.getDerivedStateFromError || component.componentDidCatch
+					: component.componentDidCatch)
 			) {
 				// When a component returns a Fragment node we flatten it in core, so we
 				// need to mirror that logic here too
@@ -597,17 +614,31 @@ function _renderToString(
 					));
 				} catch (err) {
 					if (isRecoverable(err)) throw err;
-					if (type.getDerivedStateFromError) {
+					if (isClassComponent && type.getDerivedStateFromError) {
 						component[NEXT_STATE] = type.getDerivedStateFromError(err);
 					}
+
+					// Function components are left dirty after rendering, reset that so
+					// we only re-render when `useErrorBoundary` actually updated its state
+					if (!isClassComponent) unsetDirty(component);
 
 					if (component.componentDidCatch) {
 						component.componentDidCatch(err, EMPTY_OBJ);
 					}
 
 					if (isDirty(component)) {
-						rendered = renderClassComponent(vnode, context, hooks);
-						component = vnode[COMPONENT];
+						if (isClassComponent) {
+							rendered = renderClassComponent(vnode, context, hooks);
+							component = vnode[COMPONENT];
+						} else {
+							rendered = renderFunctionComponent(
+								vnode,
+								component,
+								cctx,
+								asyncMode,
+								hooks
+							);
+						}
 
 						if (component.getChildContext != null) {
 							context = assign({}, context, component.getChildContext());
