@@ -643,8 +643,6 @@ function _renderToString(
 					rendered.props.tpl == null;
 				rendered = isTopLevelFragment ? rendered.props.children : rendered;
 
-				// Put this boundary in its error state, returns whether it renders
-				// its fallback
 				const catchError = (err) => {
 					if (isClassComponent && type.getDerivedStateFromError) {
 						component[NEXT_STATE] = type.getDerivedStateFromError(err);
@@ -700,8 +698,6 @@ function _renderToString(
 					);
 				};
 
-				// Async renders resume suspended children later, errors they throw
-				// then still belong to this boundary
 				const catchAsync = (pending) =>
 					resolveRenderResult(pending).catch((err) => {
 						if (
@@ -741,8 +737,7 @@ function _renderToString(
 				} catch (err) {
 					if (catching) hooks.boundaries--;
 					if (isRecoverable(err)) throw err;
-					// A suspension isn't an error for this boundary to handle, a Suspense
-					// above handles it or the subtree is retried once it resolves
+					// Suspensions aren't errors, a Suspense above or a retry handles them
 					if (err && typeof err.then == 'function') {
 						if (!asyncMode) throw err;
 						return (result = catchAsync(

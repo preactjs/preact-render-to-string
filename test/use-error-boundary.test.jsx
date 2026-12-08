@@ -165,7 +165,6 @@ describe('useErrorBoundary', () => {
 
 describe('error boundaries and suspension', () => {
 	beforeAll(async () => {
-		// attempt to use native web streams, otherwise fall back to a polyfill:
 		let streams;
 		try {
 			streams = await import('node:stream/web');
