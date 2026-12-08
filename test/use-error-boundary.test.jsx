@@ -266,6 +266,59 @@ describe('error boundaries and suspension', () => {
 				);
 			});
 
+			it('catches an error thrown once a child resumes', async () => {
+				const { suspended, getResolved } = createSuspender();
+				function Late() {
+					if (!getResolved()) throw suspended.promise;
+					throw new Error('late');
+				}
+				const promise = renderToStringAsync(
+					<div>
+						<Boundary>
+							<Late />
+						</Boundary>
+					</div>
+				);
+				suspended.resolve();
+				expect(await promise).to.equal('<div><i>caught late</i></div>');
+			});
+
+			it('catches an error thrown once a child below a Suspense boundary resumes', async () => {
+				const { suspended, getResolved } = createSuspender();
+				function Late() {
+					if (!getResolved()) throw suspended.promise;
+					throw new Error('late');
+				}
+				const promise = renderToStringAsync(
+					<div>
+						<Boundary>
+							<Suspense fallback="loading">
+								<Late />
+							</Suspense>
+						</Boundary>
+					</div>
+				);
+				suspended.resolve();
+				expect(await promise).to.equal('<div><i>caught late</i></div>');
+			});
+
+			it('catches a suspension that rejects', async () => {
+				let reject;
+				const pending = new Promise((_, r) => (reject = r));
+				function Rejecting() {
+					throw pending;
+				}
+				const promise = renderToStringAsync(
+					<div>
+						<Boundary>
+							<Rejecting />
+						</Boundary>
+					</div>
+				);
+				reject(new Error('rejected'));
+				expect(await promise).to.equal('<div><i>caught rejected</i></div>');
+			});
+
 			it('streams a Suspense boundary below it', async () => {
 				const { Suspender, suspended } = createSuspender();
 				const errors = [];
