@@ -54,6 +54,22 @@ describe('useErrorBoundary', () => {
 		).to.equal('<p>x</p>');
 	});
 
+	it('settles state updates made while rendering the fallback', () => {
+		function Boundary({ children }) {
+			const [error] = useErrorBoundary();
+			const [count, setCount] = useState(0);
+			if (error && count === 0) setCount(1);
+			return error ? <b>{count}</b> : children;
+		}
+		expect(
+			renderToString(
+				<Boundary>
+					<Thrower />
+				</Boundary>
+			)
+		).to.equal('<b>1</b>');
+	});
+
 	it('renders children normally when nothing throws', () => {
 		function Boundary({ children }) {
 			const [error] = useErrorBoundary();

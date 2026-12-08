@@ -631,8 +631,12 @@ function _renderToString(
 						if (component.render) {
 							fallback = renderClassComponent(vnode, context, hooks);
 						} else {
-							if (hooks.renderHook) hooks.renderHook(vnode);
-							fallback = type.call(component, props, cctx);
+							// Settle state updates made while rendering, like the first render
+							for (let count = 0; isDirty(component) && count++ < 25; ) {
+								unsetDirty(component);
+								if (hooks.renderHook) hooks.renderHook(vnode);
+								fallback = type.call(component, props, cctx);
+							}
 						}
 						if (
 							fallback != null &&
