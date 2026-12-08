@@ -1,7 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+/*global globalThis*/
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { h, options, Component } from 'preact';
-import { useErrorBoundary, useState } from 'preact/hooks';
+import { Suspense } from 'preact/compat';
+import { useErrorBoundary, useId, useState } from 'preact/hooks';
 import renderToString, { renderToStringAsync } from '../src/index.js';
+import { renderToReadableStream } from '../src/stream.js';
+import { createSuspender } from './utils';
 
 describe('useErrorBoundary', () => {
 	beforeEach(() => {
@@ -88,7 +92,7 @@ describe('useErrorBoundary', () => {
 		).to.equal('<i>hook</i>');
 	});
 
-	it('bubbles when the fallback throws too', () => {
+	it('lets an outer boundary catch an error thrown by a boundary itself', () => {
 		function Boundary() {
 			useErrorBoundary();
 			throw new Error('inner');
@@ -104,6 +108,29 @@ describe('useErrorBoundary', () => {
 				</Outer>
 			)
 		).to.equal('<p>inner</p>');
+	});
+
+	it('passes an error thrown by the fallback to an outer boundary', () => {
+		function FallbackThrower() {
+			throw new Error('fallback');
+		}
+		function Inner({ children }) {
+			const [error] = useErrorBoundary();
+			return error ? <FallbackThrower /> : children;
+		}
+		function Outer({ children }) {
+			const [error] = useErrorBoundary();
+			return error ? <p>{error.message}</p> : children;
+		}
+		expect(
+			renderToString(
+				<Outer>
+					<Inner>
+						<Thrower />
+					</Inner>
+				</Outer>
+			)
+		).to.equal('<p>fallback</p>');
 	});
 
 	it('does nothing without options.errorBoundaries', () => {
@@ -134,4 +161,172 @@ describe('useErrorBoundary', () => {
 			)
 		).to.equal('<p>caught</p>');
 	});
+});
+
+describe('error boundaries and suspension', () => {
+	beforeAll(async () => {
+		// attempt to use native web streams, otherwise fall back to a polyfill:
+		let streams;
+		try {
+			streams = await import('node:stream/web');
+		} catch {
+			streams = await import('web-streams-polyfill/ponyfill');
+		}
+		globalThis.ReadableStream = streams.ReadableStream;
+	});
+	beforeEach(() => {
+		options.errorBoundaries = true;
+	});
+	afterEach(() => {
+		options.errorBoundaries = false;
+	});
+
+	async function drain(stream) {
+		const reader = stream.getReader();
+		const decoder = new TextDecoder();
+		let out = '';
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) return out;
+			out += decoder.decode(value);
+		}
+	}
+
+	// Strip what differs between renders: boundary ids and the inline scripts.
+	const normalize = (html) =>
+		html
+			.replace(/<script>[\s\S]*?<\/script>/g, '')
+			.replace(/\$s(!?):\d+/g, '$s$1')
+			.replace(/ data-target="\d+"/g, '');
+
+	function HookBoundary({ children }) {
+		const [error] = useErrorBoundary();
+		return error ? <i>caught {String(error.message)}</i> : children;
+	}
+	class ClassBoundary extends Component {
+		static getDerivedStateFromError(error) {
+			return { error };
+		}
+		render() {
+			const { error } = this.state;
+			return error ? (
+				<i>caught {String(error.message)}</i>
+			) : (
+				this.props.children
+			);
+		}
+	}
+	function NoBoundary({ children }) {
+		return children;
+	}
+	function Wrapper({ children }) {
+		return <section>{children}</section>;
+	}
+	function Thrower() {
+		throw new Error('boom');
+	}
+	function Id() {
+		return <b>{useId()}</b>;
+	}
+
+	for (const [name, Boundary] of [
+		['useErrorBoundary', HookBoundary],
+		['class boundary', ClassBoundary]
+	]) {
+		describe(name, () => {
+			it('waits for a child that suspends instead of catching it', async () => {
+				const { Suspender, suspended } = createSuspender();
+				const promise = renderToStringAsync(
+					<div>
+						<Boundary>
+							<Suspender />
+						</Boundary>
+					</div>
+				);
+				suspended.resolve();
+				expect(await promise).to.equal(
+					'<div><!--$s--><p>it works</p><!--/$s--></div>'
+				);
+			});
+
+			it('leaves a suspension below it to a Suspense boundary', async () => {
+				const { Suspender, suspended } = createSuspender();
+				const promise = renderToStringAsync(
+					<div>
+						<Boundary>
+							<Suspense fallback="loading">
+								<Suspender />
+							</Suspense>
+						</Boundary>
+					</div>
+				);
+				suspended.resolve();
+				expect(await promise).to.equal(
+					'<div><!--$s--><p>it works</p><!--/$s--></div>'
+				);
+			});
+
+			it('streams a Suspense boundary below it', async () => {
+				const { Suspender, suspended } = createSuspender();
+				const errors = [];
+				const stream = renderToReadableStream(
+					<div>
+						<Boundary>
+							<Suspense fallback="loading">
+								<Suspender />
+							</Suspense>
+						</Boundary>
+					</div>,
+					{ onError: (error) => errors.push(error) }
+				);
+				suspended.resolve();
+				expect(normalize(await drain(stream))).to.equal(
+					'<div><!--$s-->loading<!--/$s--></div><div hidden><preact-island hidden><p>it works</p></preact-island></div>'
+				);
+				expect(errors).to.deep.equal([]);
+			});
+
+			it('catches an error while streaming inside a Suspense boundary', async () => {
+				const errors = [];
+				const stream = renderToReadableStream(
+					<div>
+						<Suspense fallback="loading">
+							<Boundary>
+								<Wrapper>
+									<Thrower />
+								</Wrapper>
+							</Boundary>
+						</Suspense>
+					</div>,
+					{ onError: (error) => errors.push(error) }
+				);
+				expect(await drain(stream)).to.equal('<div><i>caught boom</i></div>');
+				expect(errors).to.deep.equal([]);
+			});
+
+			it('keeps useId stable when a Suspense boundary below it streams', async () => {
+				const render = async (Parent) => {
+					const { Suspender, suspended } = createSuspender();
+					const stream = renderToReadableStream(
+						<div>
+							<Id />
+							<Parent>
+								<Id />
+								<Suspense fallback="loading">
+									<Id />
+									<Suspender />
+									<Id />
+								</Suspense>
+								<Id />
+							</Parent>
+							<Id />
+						</div>
+					);
+					suspended.resolve();
+					return normalize(await drain(stream));
+				};
+				expect(await render(Boundary)).to.equal(await render(NoBoundary));
+			});
+		});
+	}
 });

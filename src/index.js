@@ -290,6 +290,50 @@ function flushUnmounts(hooks) {
 }
 
 /**
+ * Render `rendered` again once the thenable a descendant threw resolves, and
+ * again for every suspension after that. Used by async renders only.
+ * @returns {Promise<any>}
+ */
+function retrySuspended(
+	thenable,
+	rendered,
+	context,
+	isSvgMode,
+	selectValue,
+	vnode,
+	renderer,
+	hooks,
+	mask
+) {
+	const renderNestedChildren = () => {
+		// The render already settled, e.g. a sibling failed it.
+		if (hooks.done) return EMPTY_STR;
+		if (mask) mask[1] = 0;
+		try {
+			const result = withSkipEffects(() =>
+				_renderToString(
+					rendered,
+					context,
+					isSvgMode,
+					selectValue,
+					vnode,
+					true,
+					renderer,
+					hooks
+				)
+			);
+			return vnode._suspended ? wrapWithSuspenseMarkers(result) : result;
+		} catch (e) {
+			if (!e || typeof e.then != 'function') throw e;
+
+			return e.then(renderNestedChildren);
+		}
+	};
+
+	return thenable.then(renderNestedChildren);
+}
+
+/**
  * Render a function component, re-rendering it while a hook invalidates it
  * during rendering (up to 25 times) to allow "settling" of memoized states.
  * Note:
@@ -600,20 +644,43 @@ function _renderToString(
 				rendered = isTopLevelFragment ? rendered.props.children : rendered;
 
 				const suspendedBefore = countSuspended(renderer);
+				// While this is on the stack, errors below it skip the streaming
+				// renderer's error handling and come here
+				const catching = renderer && !asyncMode;
+				if (catching) hooks.boundaries = (hooks.boundaries || 0) + 1;
 				let result;
 				try {
-					return (result = _renderToString(
+					result = _renderToString(
 						rendered,
 						context,
 						isSvgMode,
 						selectValue,
 						vnode,
 						asyncMode,
-						false,
+						renderer,
 						hooks
-					));
+					);
+					if (catching) hooks.boundaries--;
+					return result;
 				} catch (err) {
+					if (catching) hooks.boundaries--;
 					if (isRecoverable(err)) throw err;
+					// A suspension isn't an error for this boundary to handle, a Suspense
+					// above handles it or the subtree is retried once it resolves
+					if (err && typeof err.then == 'function') {
+						if (!asyncMode) throw err;
+						return (result = retrySuspended(
+							err,
+							rendered,
+							context,
+							isSvgMode,
+							selectValue,
+							vnode,
+							renderer,
+							hooks
+						));
+					}
+
 					if (isClassComponent && type.getDerivedStateFromError) {
 						component[NEXT_STATE] = type.getDerivedStateFromError(err);
 					}
@@ -755,6 +822,14 @@ function _renderToString(
 				if (!recover) throw error;
 				if (!renderer || asyncMode) return recover(error);
 			}
+			if (
+				hooks.boundaries &&
+				!isRecoverable(error) &&
+				!(error && typeof error.then == 'function')
+			) {
+				// An error boundary above renders its fallback for this
+				throw error;
+			}
 			if (!asyncMode && renderer && renderer.onError) {
 				const onError = (error) => {
 					return renderer.onError(error, vnode, (child, parent) => {
@@ -792,33 +867,17 @@ function _renderToString(
 			// a Suspense, restart the boundary's useId counter so ids match a
 			// client that renders it in one go.
 			const owner = type === Fragment && parent[COMPONENT];
-			const mask = owner && owner[MASK];
-			const renderNestedChildren = () => {
-				// The render already settled, e.g. a sibling failed it.
-				if (hooks.done) return EMPTY_STR;
-				if (mask) mask[1] = 0;
-				try {
-					const result = withSkipEffects(() =>
-						_renderToString(
-							rendered,
-							context,
-							isSvgMode,
-							selectValue,
-							vnode,
-							asyncMode,
-							renderer,
-							hooks
-						)
-					);
-					return vnode._suspended ? wrapWithSuspenseMarkers(result) : result;
-				} catch (e) {
-					if (!e || typeof e.then != 'function') throw e;
-
-					return e.then(renderNestedChildren);
-				}
-			};
-
-			const retry = error.then(renderNestedChildren);
+			const retry = /**#__NOINLINE__**/ retrySuspended(
+				error,
+				rendered,
+				context,
+				isSvgMode,
+				selectValue,
+				vnode,
+				renderer,
+				hooks,
+				owner && owner[MASK]
+			);
 			return recover ? resolveRenderResult(retry).catch(recover) : retry;
 		}
 	}

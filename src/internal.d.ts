@@ -51,6 +51,8 @@ interface CapturedHooks {
 	deferred?: Set<any>;
 	/** Set once an async or streaming render has settled and unmounted. */
 	done?: boolean;
+	/** Error boundaries a streaming render is synchronously rendering below. */
+	boundaries?: number;
 }
 
 interface RenderToChunksOptions {
