@@ -1,7 +1,8 @@
 /*global globalThis*/
 import { h } from 'preact';
+import { version } from 'preact/package.json';
 import { expect, beforeAll, describe, it } from 'vitest';
-import { Suspense } from 'preact/compat';
+import { Suspense, useId } from 'preact/compat';
 import { createSubtree, createInitScript } from '../../src/lib/client';
 import { renderToReadableStream } from '../../src/stream';
 import { Deferred } from '../../src/lib/util';
@@ -115,6 +116,16 @@ describe('renderToReadableStream', () => {
 		expect(errors).to.deep.equal([error]);
 		expect(html).to.contain('$s!:');
 		expect(html).not.to.contain('undefined');
+	});
+
+	it('should start ids with the identifierPrefix', async () => {
+		// Preact 10's useId puts its own `P` in front
+		const p = version.startsWith('10.') ? 'P' : '';
+		const Id = () => <p>{useId()}</p>;
+		const stream = renderToReadableStream(<Id />, { identifierPrefix: 'a-' });
+		const result = await createSink(stream).promise;
+
+		expect(result).to.deep.equal([`<p>${p}a-P0-0</p>`]);
 	});
 
 	it('should stop rendering when the consumer cancels', async () => {

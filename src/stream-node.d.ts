@@ -3,6 +3,8 @@ import { Writable } from 'node:stream';
 
 interface RenderToPipeableStreamOptions {
 	nonce?: string;
+	/** Prefix for the ids `useId` generates, unique to each render on a page */
+	identifierPrefix?: string;
 	onShellReady?: () => void;
 	onAllReady?: () => void;
 	/** Called when the shell fails to render, nothing is streamed. */

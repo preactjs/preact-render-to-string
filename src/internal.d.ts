@@ -53,7 +53,11 @@ interface CapturedHooks {
 	done?: boolean;
 }
 
-interface RenderToChunksOptions {
+interface RenderOptions {
+	identifierPrefix?: string;
+}
+
+interface RenderToChunksOptions extends RenderOptions {
 	context?: any;
 	onError?: (error: any) => void;
 	onShellReady?: () => void;

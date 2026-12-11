@@ -31,6 +31,7 @@ export function renderToReadableStream(vnode, options, context) {
 			renderToChunks(vnode, {
 				context,
 				nonce: options?.nonce,
+				identifierPrefix: options?.identifierPrefix,
 				abortSignal: abort.signal,
 				onError: options?.onError,
 				onWrite(s) {

@@ -16,7 +16,15 @@ import { isRecoverable } from './recoverable.js';
  */
 export async function renderToChunks(
 	vnode,
-	{ context, onWrite, onError, onShellReady, abortSignal, nonce }
+	{
+		context,
+		onWrite,
+		onError,
+		onShellReady,
+		abortSignal,
+		nonce,
+		identifierPrefix
+	}
 ) {
 	context = context || {};
 
@@ -36,8 +44,13 @@ export async function renderToChunks(
 
 	try {
 		// Synchronously render the shell
-		// @ts-ignore - using third internal RendererState argument
-		const shell = renderToString(vnode, context, renderer);
+		// @ts-ignore - using fourth internal RendererState argument
+		const shell = renderToString(
+			vnode,
+			context,
+			{ identifierPrefix },
+			renderer
+		);
 		if (onShellReady) onShellReady();
 
 		const prefix = shell.trimStart().startsWith('<html')

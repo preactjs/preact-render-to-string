@@ -7,6 +7,7 @@ import { renderToChunks } from './lib/chunked.js';
  * @property {(error) => void} [onShellError]
  * @property {() => void} [onAllReady]
  * @property {(error) => void} [onError]
+ * @property {string} [identifierPrefix]
  */
 
 /**
@@ -37,6 +38,7 @@ export function renderToPipeableStream(vnode, options, context) {
 		context,
 		abortSignal: controller.signal,
 		nonce: options.nonce,
+		identifierPrefix: options.identifierPrefix,
 		onError: options.onError,
 		onShellReady() {
 			shellReady = true;

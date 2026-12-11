@@ -452,6 +452,51 @@ describe('Async renderToString', () => {
 		}
 	);
 
+	it('should start ids with the identifierPrefix', async () => {
+		// Preact 10's useId puts its own `P` in front
+		const p = version.startsWith('10.') ? 'P' : '';
+		const rendered = await renderToStringAsync(
+			<Id />,
+			{},
+			{
+				identifierPrefix: 'a-'
+			}
+		);
+		expect(rendered).to.equal(`<input id="${p}a-P0-0"/>`);
+	});
+
+	it.skipIf(version.startsWith('10.'))(
+		'should keep the identifierPrefix in a boundary that retries',
+		async () => {
+			const opts = { identifierPrefix: 'a-' };
+			const { suspended, Suspender } = createSuspender();
+			const promise = renderToStringAsync(
+				<Suspense fallback={null}>
+					<Id />
+					<Suspender>
+						<Id />
+					</Suspender>
+				</Suspense>,
+				{},
+				opts
+			);
+			suspended.resolve();
+			const rendered = await promise;
+
+			expect(rendered.replace(/<!--\/?\$s-->/g, '')).to.equal(
+				renderToString(
+					<Suspense fallback={null}>
+						<Id />
+						<Id />
+					</Suspense>,
+					{},
+					opts
+				)
+			);
+			expect(rendered).to.include('id="a-P0-');
+		}
+	);
+
 	it('should work with an in-render suspension', async () => {
 		const Context = createContext();
 

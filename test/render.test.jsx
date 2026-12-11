@@ -1,4 +1,5 @@
 import render from '../src/index.js';
+import { version } from 'preact/package.json';
 import renderToStringPretty from '../src/pretty.js';
 import renderToStringJSX from '../src/jsx.js';
 import {
@@ -1427,6 +1428,24 @@ describe('render', () => {
 			} finally {
 				options.__ = oldRoot;
 			}
+		});
+
+		it('should start ids with the identifierPrefix', () => {
+			const Ids = () => (
+				<div>
+					<p>{useId()}</p>
+					<p>{useId()}</p>
+				</div>
+			);
+
+			// Preact 10's useId puts its own `P` in front
+			const p = version.startsWith('10.') ? 'P' : '';
+			expect(render(<Ids />, {}, { identifierPrefix: 'a-' })).to.equal(
+				`<div><p>${p}a-P0-0</p><p>${p}a-P0-1</p></div>`
+			);
+			expect(render(<Ids />, {}, { identifierPrefix: 'b-' })).to.equal(
+				`<div><p>${p}b-P0-0</p><p>${p}b-P0-1</p></div>`
+			);
 		});
 	});
 

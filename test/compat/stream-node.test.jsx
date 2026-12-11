@@ -1,7 +1,8 @@
 import { PassThrough } from 'node:stream';
 import { h } from 'preact';
+import { version } from 'preact/package.json';
 import { expect, describe, it } from 'vitest';
-import { Suspense } from 'preact/compat';
+import { Suspense, useId } from 'preact/compat';
 import { createSubtree, createInitScript } from '../../src/lib/client';
 import { renderToPipeableStream } from '../../src/stream-node';
 import { Deferred } from '../../src/lib/util';
@@ -307,5 +308,21 @@ describe('renderToPipeableStream', () => {
 		expect(await output.promise).to.deep.equal(['error page']);
 		await new Promise((r) => setTimeout(r));
 		expect(destination.destroyed).to.equal(false);
+	});
+
+	it('should start ids with the identifierPrefix', async () => {
+		// Preact 10's useId puts its own `P` in front
+		const p = version.startsWith('10.') ? 'P' : '';
+		const Id = () => <p>{useId()}</p>;
+		const sink = createSink();
+		const { pipe } = renderToPipeableStream(<Id />, {
+			identifierPrefix: 'a-',
+			onAllReady: () => {
+				pipe(sink.stream);
+			}
+		});
+		const result = await sink.promise;
+
+		expect(result).to.deep.equal([`<p>${p}a-P0-0</p>`]);
 	});
 });

@@ -98,10 +98,11 @@ function withSkipEffects(render) {
  * Render Preact JSX + Components to an HTML string.
  * @param {VNode} vnode	JSX Element / VNode to render
  * @param {Object} [context={}] Initial root context object
+ * @param {RenderOptions} [opts] Render options
  * @param {RendererState} [_rendererState] for internal use
  * @returns {string} serialized HTML
  */
-export function renderToString(vnode, context, _rendererState) {
+export function renderToString(vnode, context, opts, _rendererState) {
 	const hooks = captureHooks();
 	if (_rendererState && hooks.unmountHook) {
 		// Streamed boundaries keep rendering after this returns, so unmount
@@ -114,6 +115,10 @@ export function renderToString(vnode, context, _rendererState) {
 		const rendered = withSkipEffects(() => {
 			const parent = h(Fragment, null);
 			parent[CHILDREN] = [vnode];
+			// https://github.com/preactjs/preact/issues/3781
+			if (opts && opts.identifierPrefix) {
+				parent[MASK] = [opts.identifierPrefix + 'P0', 0];
+			}
 			if (hooks.rootHook) {
 				hooks.rootHook(vnode, { [CHILDREN]: parent, nodeType: 1 });
 			}
@@ -154,9 +159,10 @@ export function renderToString(vnode, context, _rendererState) {
  * Render Preact JSX + Components to an HTML string.
  * @param {VNode} vnode	JSX Element / VNode to render
  * @param {Object} [context={}] Initial root context object
+ * @param {RenderOptions} [opts] Render options
  * @returns {string} serialized HTML
  */
-export async function renderToStringAsync(vnode, context) {
+export async function renderToStringAsync(vnode, context, opts) {
 	const hooks = captureHooks();
 	// Suspended subtrees resume after their ancestors have returned, so
 	// unmount everything once the whole render is done.
@@ -167,6 +173,9 @@ export async function renderToStringAsync(vnode, context) {
 		const rendered = withSkipEffects(() => {
 			const parent = h(Fragment, null);
 			parent[CHILDREN] = [vnode];
+			if (opts && opts.identifierPrefix) {
+				parent[MASK] = [opts.identifierPrefix + 'P0', 0];
+			}
 			if (hooks.rootHook) {
 				hooks.rootHook(vnode, { [CHILDREN]: parent, nodeType: 1 });
 			}
