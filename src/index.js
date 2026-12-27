@@ -52,7 +52,9 @@ function wrapWithSuspenseMarkers(result, clientOnly = false) {
 		return result;
 	}
 	if (result && typeof result.then === 'function') {
-		return result.then((value) => wrapWithSuspenseMarkers(value, clientOnly));
+		return handled(
+			result.then((value) => wrapWithSuspenseMarkers(value, clientOnly))
+		);
 	}
 	return start + result + END_SUSPENSE_DENOMINATOR;
 }
@@ -164,7 +166,8 @@ export async function renderToStringAsync(vnode, context) {
 
 	let html, unmounted;
 	try {
-		const rendered = withSkipEffects(() => {
+		// The component above a suspended one retries it, the root has none.
+		const rendered = renderOrWait(() => {
 			const parent = h(Fragment, null);
 			parent[CHILDREN] = [vnode];
 			if (hooks.rootHook) {
@@ -679,7 +682,7 @@ function _renderToString(
 							);
 				return wrapWithSuspenseMarkers(
 					asyncMode
-						? renderAsyncFallback(renderFallback)
+						? renderOrWait(renderFallback)
 						: withSkipEffects(renderFallback),
 					true
 				);
@@ -708,7 +711,7 @@ function _renderToString(
 			}
 
 			if (asyncMode && recover && typeof str != 'string') {
-				return resolveRenderResult(str).catch(recover);
+				return handled(resolveRenderResult(str).catch(recover));
 			}
 
 			if (vnode._suspended) {
@@ -788,7 +791,9 @@ function _renderToString(
 			};
 
 			const retry = error.then(renderNestedChildren);
-			return recover ? resolveRenderResult(retry).catch(recover) : retry;
+			return handled(
+				recover ? resolveRenderResult(retry).catch(recover) : retry
+			);
 		}
 	}
 
@@ -997,11 +1002,24 @@ function resolveRenderResult(result) {
 	);
 }
 
-function renderAsyncFallback(render) {
+/**
+ * A sibling can fail the render before anything awaits this promise. Without a
+ * handler its own rejection would then be unhandled, which ends a Node process.
+ * @template {Promise<any>} T
+ * @param {T} promise
+ * @returns {T}
+ */
+function handled(promise) {
+	// Not `.catch()`: a component can suspend with a bare thenable.
+	promise.then(null, () => {});
+	return promise;
+}
+
+function renderOrWait(render) {
 	try {
 		return withSkipEffects(render);
 	} catch (error) {
 		if (!error || typeof error.then != 'function') throw error;
-		return Promise.resolve(error).then(() => renderAsyncFallback(render));
+		return Promise.resolve(error).then(() => renderOrWait(render));
 	}
 }

@@ -890,4 +890,80 @@ describe('Async renderToString', () => {
 			expect(late).to.equal(0);
 		});
 	});
+
+	it('should resolve when the root component suspends', async () => {
+		let ready = false;
+		const promise = Promise.resolve().then(() => {
+			ready = true;
+		});
+		function App() {
+			if (!ready) throw promise;
+			return <p>ok</p>;
+		}
+		expect(await renderToStringAsync(<App />)).to.equal(
+			'<!--$s--><p>ok</p><!--/$s-->'
+		);
+	});
+
+	it('should support suspending with a bare thenable', async () => {
+		const thenable = (promise) => ({
+			// oxlint-disable-next-line unicorn/no-thenable
+			then: (...args) => thenable(promise.then(...args))
+		});
+		let ready = false;
+		const pending = thenable(
+			Promise.resolve().then(() => {
+				ready = true;
+			})
+		);
+		const Lazy = () => {
+			if (!ready) throw pending;
+			return <p>ok</p>;
+		};
+		const Parent = () => <Lazy />;
+		expect(
+			await renderToStringAsync(
+				<div>
+					<Parent />
+				</div>
+			)
+		).to.equal('<div><!--$s--><p>ok</p><!--/$s--></div>');
+	});
+
+	it('should not leave rejections of abandoned siblings unhandled', async () => {
+		const unhandled = [];
+		const onUnhandled = (error) => unhandled.push(error);
+		process.on('unhandledRejection', onUnhandled);
+		try {
+			for (const wrap of [
+				(children) => <div>{children}</div>,
+				(children) => <Suspense fallback="loading">{children}</Suspense>,
+				(children) => (
+					<div>
+						<Suspense fallback="loading">{children[0]}</Suspense>
+						{children[1]}
+					</div>
+				)
+			]) {
+				let reject;
+				const promise = new Promise((_, r) => (reject = r));
+				const Lazy = () => {
+					throw promise;
+				};
+				const Parent = () => <Lazy />;
+				const Broken = () => {
+					throw new Error('broken');
+				};
+				const error = await renderToStringAsync(
+					wrap([<Parent />, <Broken />])
+				).catch((e) => e);
+				expect(error.message).to.equal('broken');
+				reject(new Error('late'));
+				await new Promise((r) => setTimeout(r));
+			}
+			expect(unhandled).to.deep.equal([]);
+		} finally {
+			process.off('unhandledRejection', onUnhandled);
+		}
+	});
 });
