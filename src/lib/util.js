@@ -4,6 +4,8 @@ export const VOID_ELEMENTS =
 	/^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
 // oxlint-disable-next-line no-control-regex
 export const UNSAFE_NAME = /[\s\n\\/='"\0<>]/;
+// Lowercase names that aren't event handlers are rendered as they are
+export const PLAIN_NAME = /^(?!on)[a-z-]+$/;
 export const NAMESPACE_REPLACE_REGEX = /^(xlink|xmlns|xml)([A-Z])/;
 export const HTML_LOWER_CASE =
 	/^(?:accessK|auto[A-Z]|cell|ch|col|cont|cross|dateT|encT|form[A-Z]|frame|hrefL|inputM|maxL|minL|noV|playsI|popoverT|readO|rowS|src[A-Z]|tabI|useM|item[A-Z])/;
@@ -37,13 +39,13 @@ export function isDirty(component) {
 	return component[DIRTY] === true;
 }
 
-// DOM properties that should NOT have "px" added when numeric
-const ENCODED_ENTITIES = /["&<]/;
-
 /** @param {string} str */
 export function encodeEntities(str) {
 	// Skip all work for strings with no entities needing encoding:
-	if (str.length === 0 || ENCODED_ENTITIES.test(str) === false) return str;
+	// Substring searches skip long runs of plain text much faster than a regex.
+	if (!str.includes('<') && !str.includes('&') && !str.includes('"')) {
+		return str;
+	}
 
 	let last = 0,
 		i = 0,

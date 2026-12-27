@@ -2,6 +2,7 @@ import { isRecoverable } from './lib/recoverable.js';
 import {
 	encodeEntities,
 	styleObjToCss,
+	PLAIN_NAME,
 	UNSAFE_NAME,
 	NAMESPACE_REPLACE_REGEX,
 	HTML_LOWER_CASE,
@@ -349,6 +350,149 @@ function renderClassComponent(vnode, context, hooks, globalContext) {
 }
 
 /**
+ * Create the handler that renders the client-only fallback of a boundary for a
+ * recoverable error.
+ */
+function createRecover(
+	vnode,
+	context,
+	isSvgMode,
+	selectValue,
+	asyncMode,
+	renderer,
+	hooks
+) {
+	const renderFallback = () =>
+		hooks.done
+			? EMPTY_STR
+			: _renderToString(
+					vnode.props.fallback,
+					context,
+					isSvgMode,
+					selectValue,
+					vnode,
+					asyncMode,
+					renderer,
+					hooks
+				);
+	return (error) => {
+		if (!isRecoverable(error)) throw error;
+		return wrapWithSuspenseMarkers(
+			asyncMode
+				? renderAsyncFallback(renderFallback)
+				: withSkipEffects(renderFallback),
+			true
+		);
+	};
+}
+
+/**
+ * Handle whatever a component's subtree threw. This and `createRecover` are
+ * kept out of `_renderToString`: their closures would make it allocate a scope
+ * for every vnode and text it renders.
+ */
+function handleError(
+	error,
+	vnode,
+	rendered,
+	component,
+	unmounted,
+	context,
+	isSvgMode,
+	selectValue,
+	parent,
+	asyncMode,
+	renderer,
+	hooks
+) {
+	const recover =
+		component &&
+		component[CHILD_DID_SUSPEND] &&
+		createRecover(
+			vnode,
+			context,
+			isSvgMode,
+			selectValue,
+			asyncMode,
+			renderer,
+			hooks
+		);
+
+	// Whatever handles this renders the subtree again with new instances.
+	if (hooks.unmounts && !unmounted) deferUnmount(vnode, component, hooks);
+
+	if (isRecoverable(error)) {
+		if (!recover) throw error;
+		if (!renderer || asyncMode) return recover(error);
+	}
+	if (!asyncMode && renderer && renderer.onError) {
+		const onError = (error) => {
+			return renderer.onError(error, vnode, (child, parent) => {
+				try {
+					return withSkipEffects(() =>
+						_renderToString(
+							child,
+							context,
+							isSvgMode,
+							selectValue,
+							parent,
+							asyncMode,
+							renderer,
+							hooks
+						)
+					);
+				} catch (e) {
+					return onError(e);
+				}
+			});
+		};
+		let res = onError(error);
+
+		if (res !== undefined) return res;
+
+		if (hooks.catchError) hooks.catchError(error, vnode);
+		return EMPTY_STR;
+	}
+
+	if (!asyncMode) throw error;
+
+	if (!error || typeof error.then != 'function') throw error;
+
+	// The retry renders this subtree from scratch. When it is the body of
+	// a Suspense, restart the boundary's useId counter so ids match a
+	// client that renders it in one go.
+	const owner = vnode.type === Fragment && parent[COMPONENT];
+	const mask = owner && owner[MASK];
+	const renderNestedChildren = () => {
+		// The render already settled, e.g. a sibling failed it.
+		if (hooks.done) return EMPTY_STR;
+		if (mask) mask[1] = 0;
+		try {
+			const result = withSkipEffects(() =>
+				_renderToString(
+					rendered,
+					context,
+					isSvgMode,
+					selectValue,
+					vnode,
+					asyncMode,
+					renderer,
+					hooks
+				)
+			);
+			return vnode._suspended ? wrapWithSuspenseMarkers(result) : result;
+		} catch (e) {
+			if (!e || typeof e.then != 'function') throw e;
+
+			return e.then(renderNestedChildren);
+		}
+	};
+
+	const retry = error.then(renderNestedChildren);
+	return recover ? resolveRenderResult(retry).catch(recover) : retry;
+}
+
+/**
  * Recursively render VNodes to HTML.
  * @param {VNode|any} vnode
  * @param {any} context
@@ -659,32 +803,6 @@ function _renderToString(
 			rendered.props.tpl == null;
 		rendered = isTopLevelFragment ? rendered.props.children : rendered;
 
-		const recover =
-			component &&
-			component[CHILD_DID_SUSPEND] &&
-			((error) => {
-				if (!isRecoverable(error)) throw error;
-				const renderFallback = () =>
-					hooks.done
-						? EMPTY_STR
-						: _renderToString(
-								props.fallback,
-								context,
-								isSvgMode,
-								selectValue,
-								vnode,
-								asyncMode,
-								renderer,
-								hooks
-							);
-				return wrapWithSuspenseMarkers(
-					asyncMode
-						? renderAsyncFallback(renderFallback)
-						: withSkipEffects(renderFallback),
-					true
-				);
-			});
-
 		const suspendedBefore = countSuspended(renderer);
 		let unmounted = false;
 		try {
@@ -707,8 +825,23 @@ function _renderToString(
 				unmountOrDefer(vnode, component, str, renderer, suspendedBefore, hooks);
 			}
 
-			if (asyncMode && recover && typeof str != 'string') {
-				return resolveRenderResult(str).catch(recover);
+			if (
+				asyncMode &&
+				typeof str != 'string' &&
+				component &&
+				component[CHILD_DID_SUSPEND]
+			) {
+				return resolveRenderResult(str).catch(
+					createRecover(
+						vnode,
+						context,
+						isSvgMode,
+						selectValue,
+						asyncMode,
+						renderer,
+						hooks
+					)
+				);
 			}
 
 			if (vnode._suspended) {
@@ -717,78 +850,20 @@ function _renderToString(
 
 			return str;
 		} catch (error) {
-			// Whatever handles this renders the subtree again with new instances.
-			if (hooks.unmounts && !unmounted) deferUnmount(vnode, component, hooks);
-
-			if (isRecoverable(error)) {
-				if (!recover) throw error;
-				if (!renderer || asyncMode) return recover(error);
-			}
-			if (!asyncMode && renderer && renderer.onError) {
-				const onError = (error) => {
-					return renderer.onError(error, vnode, (child, parent) => {
-						try {
-							return withSkipEffects(() =>
-								_renderToString(
-									child,
-									context,
-									isSvgMode,
-									selectValue,
-									parent,
-									asyncMode,
-									renderer,
-									hooks
-								)
-							);
-						} catch (e) {
-							return onError(e);
-						}
-					});
-				};
-				let res = onError(error);
-
-				if (res !== undefined) return res;
-
-				if (hooks.catchError) hooks.catchError(error, vnode);
-				return EMPTY_STR;
-			}
-
-			if (!asyncMode) throw error;
-
-			if (!error || typeof error.then != 'function') throw error;
-
-			// The retry renders this subtree from scratch. When it is the body of
-			// a Suspense, restart the boundary's useId counter so ids match a
-			// client that renders it in one go.
-			const owner = type === Fragment && parent[COMPONENT];
-			const mask = owner && owner[MASK];
-			const renderNestedChildren = () => {
-				// The render already settled, e.g. a sibling failed it.
-				if (hooks.done) return EMPTY_STR;
-				if (mask) mask[1] = 0;
-				try {
-					const result = withSkipEffects(() =>
-						_renderToString(
-							rendered,
-							context,
-							isSvgMode,
-							selectValue,
-							vnode,
-							asyncMode,
-							renderer,
-							hooks
-						)
-					);
-					return vnode._suspended ? wrapWithSuspenseMarkers(result) : result;
-				} catch (e) {
-					if (!e || typeof e.then != 'function') throw e;
-
-					return e.then(renderNestedChildren);
-				}
-			};
-
-			const retry = error.then(renderNestedChildren);
-			return recover ? resolveRenderResult(retry).catch(recover) : retry;
+			return handleError(
+				error,
+				vnode,
+				rendered,
+				component,
+				unmounted,
+				context,
+				isSvgMode,
+				selectValue,
+				parent,
+				asyncMode,
+				renderer,
+				hooks
+			);
 		}
 	}
 
@@ -877,15 +952,22 @@ function _renderToString(
 				break;
 
 			default: {
-				if (UNSAFE_NAME.test(name) || (name[0] == 'o' && name[1] == 'n')) {
+				if (PLAIN_NAME.test(name)) {
+					// serialize boolean aria-xyz or enumerated attribute values as strings
+					if (
+						typeof v == 'boolean' &&
+						(name[4] === '-' || HTML_ENUMERATED.has(name))
+					) {
+						v = v + EMPTY_STR;
+					}
+				} else if (
+					UNSAFE_NAME.test(name) ||
+					(name[0] == 'o' && name[1] == 'n')
+				) {
 					continue;
 				} else if (NAMESPACE_REPLACE_REGEX.test(name)) {
 					name = name.replace(NAMESPACE_REPLACE_REGEX, '$1:$2').toLowerCase();
-				} else if (
-					(name[4] === '-' || HTML_ENUMERATED.has(name)) &&
-					v != null
-				) {
-					// serialize boolean aria-xyz or enumerated attribute values as strings
+				} else if (name[4] === '-' && v != null) {
 					v = v + EMPTY_STR;
 				} else if (isSvgMode) {
 					if (SVG_CAMEL_CASE.test(name)) {
