@@ -28,6 +28,10 @@ export async function renderToChunks(
 		onError: handleError,
 		reportError: onError || console.error,
 		suspended: [],
+		markup: new Map(),
+		contexts: new Map(),
+		takeMarkup,
+		rendering: true,
 		nonce
 	};
 
@@ -38,6 +42,7 @@ export async function renderToChunks(
 		// Synchronously render the shell
 		// @ts-ignore - using third internal RendererState argument
 		const shell = renderToString(vnode, context, renderer);
+		renderer.rendering = false;
 		if (onShellReady) onShellReady();
 
 		const prefix = shell.trimStart().startsWith('<html')
@@ -92,6 +97,13 @@ async function forkPromises(renderer) {
 	}
 }
 
+/** Only Suspense-like classes (compat's Suspense) are boundaries, not
+ * components that set `_childDidSuspend` on the instance (preact-iso). */
+function isBoundary(vnode) {
+	const proto = vnode.type && vnode.type.prototype;
+	return !!(proto && proto[CHILD_DID_SUSPEND]);
+}
+
 /** @type {RendererErrorHandler} */
 function handleError(error, vnode, renderChild) {
 	const recoverable = isRecoverable(error);
@@ -99,20 +111,19 @@ function handleError(error, vnode, renderChild) {
 
 	// Recoverables reach this handler at the boundary itself. Promise retries
 	// can reach it from a descendant, just like their initial suspension.
-	if (
-		!recoverable ||
-		!vnode[COMPONENT] ||
-		!vnode[COMPONENT][CHILD_DID_SUSPEND]
-	) {
-		while ((vnode = vnode[PARENT])) {
-			const component = vnode[COMPONENT];
-			if (component && component[CHILD_DID_SUSPEND]) break;
-		}
+	const caught = vnode;
+	if (!recoverable || !isBoundary(vnode)) {
+		while ((vnode = vnode[PARENT]) && !isBoundary(vnode));
 	}
 	if (!vnode) throw error;
+	// The range has to cover all of the boundary's children, not just the
+	// component that caught: hand the markup to the boundary's own frame and
+	// let the siblings render (and suspend) in this pass.
+	const defer = caught != vnode && this.rendering;
 
 	const id = vnode.__v;
-	const found = this.suspended.find((x) => x.id === id);
+	const ctx = this.contexts.get(vnode);
+	const found = this.suspended.find((x) => x.id === id && x.renderer);
 
 	// An error below a boundary is reported and the boundary is left to the
 	// client, the same goes for anything that suspends after an abort.
@@ -120,11 +131,14 @@ function handleError(error, vnode, renderChild) {
 	if (!suspended || aborted) {
 		if (!recoverable && !suspended) this.reportError(error);
 		abandon(this, vnode);
-		if (found) {
+		if (found && !this.markup.has(vnode)) {
 			if (!aborted) this.onWrite(createClientRenderInstruction(id, this.nonce));
 			return '';
 		}
-		return `<!--$s!:${id}-->${renderFallback(vnode, renderChild)}<!--/$s:${id}-->`;
+		const html = `<!--$s!:${id}-->${renderFallback(vnode, renderChild, ctx)}<!--/$s:${id}-->`;
+		if (!defer) return html;
+		this.markup.set(vnode, html);
+		return '';
 	}
 
 	const completion = new Deferred();
@@ -133,6 +147,7 @@ function handleError(error, vnode, renderChild) {
 		vnode,
 		renderer: this,
 		renderChild,
+		context: ctx,
 		promise: completion.promise,
 		resolve: completion.resolve,
 		abort: null
@@ -152,22 +167,26 @@ function handleError(error, vnode, renderChild) {
 		);
 
 	if (found) return '';
-	return `<!--$s:${id}-->${renderFallback(vnode, renderChild)}<!--/$s:${id}-->`;
+	const html = `<!--$s:${id}-->${renderFallback(vnode, renderChild, ctx)}<!--/$s:${id}-->`;
+	if (!defer) return html;
+	this.markup.set(vnode, html);
+	return '';
 }
 
 /**
  * Errors in a fallback belong to the boundary's parent, but like on the client
  * its ids come from the boundary, so they don't shift the ids after it.
  * @param {VNode} boundary
- * @param {(child: any, parent: VNode) => string} renderChild
+ * @param {(child: any, parent: VNode, context: any) => string} renderChild
+ * @param {any} context
  */
-function renderFallback(boundary, renderChild) {
+function renderFallback(boundary, renderChild, context) {
 	const mask = boundary[COMPONENT][MASK];
 	const parent = mask
 		? // h() would shift the ids of later vnodes
 			{ type: Fragment, props: {}, [PARENT]: boundary[PARENT], [MASK]: mask }
 		: boundary[PARENT];
-	return renderChild(boundary.props.fallback, parent);
+	return renderChild(boundary.props.fallback, parent, context);
 }
 
 function retryPending(pending) {
@@ -177,7 +196,13 @@ function retryPending(pending) {
 	const mask = vnode[COMPONENT][MASK];
 	if (mask) mask[1] = 0;
 	const suspendedCount = renderer.suspended.length;
-	const child = pending.renderChild(vnode.props.children, vnode);
+	renderer.rendering = true;
+	let child;
+	try {
+		child = pending.renderChild(vnode.props.children, vnode, pending.context);
+	} finally {
+		renderer.rendering = false;
+	}
 	const suspendedAgain = renderer.suspended
 		.slice(suspendedCount)
 		.some((s) => s.id === pending.id);
@@ -222,6 +247,23 @@ function clientRender(pending) {
 	const id = pending.id;
 	abandon(renderer, pending.vnode);
 	renderer.onWrite(createClientRenderInstruction(id, renderer.nonce));
+}
+
+/**
+ * The boundary's content was discarded for its fallback: the boundaries found
+ * inside it are rendered again when it retries.
+ * @this {RendererState}
+ */
+function takeMarkup(vnode) {
+	const markup = this.markup.get(vnode);
+	this.markup.delete(vnode);
+	for (const pending of this.suspended) {
+		let parent = pending.vnode;
+		if (parent === vnode) continue;
+		while (parent && parent !== vnode) parent = parent[PARENT];
+		if (parent) finishPending(pending, pending.resolve);
+	}
+	return markup;
 }
 
 /** Complete the pending work at or below a boundary without streaming it. */

@@ -1,8 +1,8 @@
-import { h, options } from 'preact';
+import { h, options, createContext } from 'preact';
 import { version } from 'preact/package.json';
 import { expect, describe, it } from 'vitest';
 import { Suspense } from 'preact/compat';
-import { useId } from 'preact/hooks';
+import { useId, useContext } from 'preact/hooks';
 import { renderToChunks } from '../../src/lib/chunked';
 import { renderToString } from '../../src/index';
 import {
@@ -418,6 +418,135 @@ describe('renderToChunks', () => {
 		);
 		expect(patches).toHaveLength(1);
 		expect(patches[0]).toContain('<p>first</p><p>second</p>');
+	});
+
+	it('should keep the siblings of a wrapped suspender inside the boundary', async () => {
+		const { Suspender, suspended } = createSuspender();
+		const Card = ({ children }) => <div class="card">{children}</div>;
+		const result = [];
+		const promise = renderToChunks(
+			<main>
+				<Suspense fallback={<i>loading</i>}>
+					<h1>header</h1>
+					<Card>
+						<Suspender />
+					</Card>
+					<footer>footer</footer>
+				</Suspense>
+			</main>,
+			{ onWrite: (s) => result.push(s) }
+		);
+		suspended.resolve();
+		await promise;
+
+		const id = result[0].match(/\$s:(-?\d+)/)[1];
+		expect(result).to.deep.equal([
+			`<main><!--$s:${id}--><i>loading</i><!--/$s:${id}--></main>`,
+			'<div hidden>',
+			createInitScript(),
+			createSubtree(
+				id,
+				'<h1>header</h1><div class="card"><p>it works</p></div><footer>footer</footer>'
+			),
+			'</div>'
+		]);
+	});
+
+	it('should stream a boundary found in discarded content once, inside its parent', async () => {
+		const outer = createSuspender();
+		const inner = createSuspender();
+		const Card = ({ children }) => <div>{children}</div>;
+		const result = [];
+		const promise = renderToChunks(
+			<Suspense fallback="outer">
+				<Card>
+					<outer.Suspender />
+				</Card>
+				<Suspense fallback="inner">
+					<Card>
+						<inner.Suspender>inner</inner.Suspender>
+					</Card>
+				</Suspense>
+			</Suspense>,
+			{ onWrite: (s) => result.push(s) }
+		);
+		outer.suspended.resolve();
+		await new Promise((r) => setTimeout(r));
+		inner.suspended.resolve();
+		await promise;
+
+		const html = result.join('');
+		const [outerId, innerId] = [...html.matchAll(/<!--\$s:(-?\d+)/g)].map(
+			(m) => m[1]
+		);
+		expect(result[0]).to.equal(
+			`<!--$s:${outerId}-->outer<!--/$s:${outerId}-->`
+		);
+		expect(result.slice(3)).to.deep.equal([
+			createSubtree(
+				outerId,
+				`<div><p>it works</p></div><!--$s:${innerId}-->inner<!--/$s:${innerId}-->`
+			),
+			createSubtree(innerId, '<div>inner</div>'),
+			'</div>'
+		]);
+	});
+
+	it('should not treat a component that catches suspensions on its instance as a boundary', async () => {
+		const { Suspender, suspended } = createSuspender();
+		const Route = ({ route }) => route;
+		function Router({ children }) {
+			this.__c = () => {};
+			return <Route route={children[1]} />;
+		}
+		const result = [];
+		const promise = renderToChunks(
+			<Suspense fallback="loading">
+				<Router>
+					<p>a</p>
+					<Suspender>b</Suspender>
+					<p>c</p>
+				</Router>
+			</Suspense>,
+			{ onWrite: (s) => result.push(s) }
+		);
+		suspended.resolve();
+		await promise;
+
+		const id = result[0].match(/\$s:(-?\d+)/)[1];
+		expect(result[3]).to.equal(createSubtree(id, 'b'));
+	});
+
+	it('should retry a boundary with its own context', async () => {
+		const { Suspender, suspended } = createSuspender();
+		const Depth = createContext(0);
+		function Nested({ children }) {
+			const depth = useContext(Depth) + 1;
+			return (
+				<Depth.Provider value={depth}>
+					<p>depth {depth}</p>
+					{children}
+				</Depth.Provider>
+			);
+		}
+		const result = [];
+		const promise = renderToChunks(
+			<Suspense fallback="loading">
+				<Nested>
+					<Nested>
+						<Suspender />
+					</Nested>
+				</Nested>
+			</Suspense>,
+			{ onWrite: (s) => result.push(s) }
+		);
+		suspended.resolve();
+		await promise;
+
+		const id = result[0].match(/\$s:(-?\d+)/)[1];
+		expect(result[3]).to.equal(
+			createSubtree(id, '<p>depth 1</p><p>depth 2</p><p>it works</p>')
+		);
 	});
 
 	it('should report a boundary that throws after resuming and leave it to the client', async () => {

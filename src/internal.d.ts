@@ -6,18 +6,23 @@ interface Suspended {
 	resolve: () => void;
 	vnode: VNode | null;
 	renderer: RendererState | null;
-	renderChild:
-		| ((child: ComponentChildren, parent: ComponentChild) => string)
-		| null;
+	renderChild: RenderChild | null;
+	context: any;
 	abort: (() => void) | null;
 }
+
+type RenderChild = (
+	child: ComponentChildren,
+	parent: ComponentChild,
+	context?: any
+) => string;
 
 interface RendererErrorHandler {
 	(
 		this: RendererState,
 		error: any,
 		vnode: VNode<{ fallback: any }>,
-		renderChild: (child: ComponentChildren, parent: ComponentChild) => string
+		renderChild: RenderChild
 	): string | undefined;
 }
 
@@ -31,6 +36,10 @@ interface RendererState {
 	onError?: RendererErrorHandler;
 	/** Runs the deferred `options.unmount` calls once the stream is done. */
 	flushUnmounts?: () => { error: any } | undefined;
+	markup: Map<VNode, string>;
+	contexts: Map<VNode, any>;
+	takeMarkup: (this: RendererState, vnode: VNode) => string;
+	rendering: boolean;
 }
 
 interface CapturedHooks {
