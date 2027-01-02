@@ -5,6 +5,7 @@ import {
 	styleObjToCss,
 	getChildren,
 	createComponent,
+	EVENT_NAME,
 	UNSAFE_NAME,
 	VOID_ELEMENTS,
 	NAMESPACE_REPLACE_REGEX,
@@ -326,7 +327,7 @@ function _renderToStringPretty(
 				continue;
 			}
 
-			if (name[0] === 'o' && name[1] === 'n') continue;
+			if (EVENT_NAME.test(name)) continue;
 
 			if (name === 'dangerouslySetInnerHTML') {
 				html = v && v.__html;

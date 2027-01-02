@@ -2,6 +2,7 @@ import { isRecoverable } from './lib/recoverable.js';
 import {
 	encodeEntities,
 	styleObjToCss,
+	EVENT_NAME,
 	UNSAFE_NAME,
 	NAMESPACE_REPLACE_REGEX,
 	HTML_LOWER_CASE,
@@ -877,7 +878,7 @@ function _renderToString(
 				break;
 
 			default: {
-				if (UNSAFE_NAME.test(name) || (name[0] == 'o' && name[1] == 'n')) {
+				if (UNSAFE_NAME.test(name) || EVENT_NAME.test(name)) {
 					continue;
 				} else if (NAMESPACE_REPLACE_REGEX.test(name)) {
 					name = name.replace(NAMESPACE_REPLACE_REGEX, '$1:$2').toLowerCase();
