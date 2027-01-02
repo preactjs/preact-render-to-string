@@ -247,8 +247,19 @@ describe('render', () => {
 		});
 
 		it('should omit on* attributes', () => {
-			let rendered = render(<div onclick="foo()" onClick="bar()" />),
+			let rendered = render(
+					<div onclick="foo()" onClick="bar()" OnClIcK="baz()" />
+				),
 				expected = `<div></div>`;
+
+			expect(rendered).to.equal(expected);
+		});
+
+		it('should keep attributes without a letter after `on`', () => {
+			let rendered = render(
+					<div {...{ 'on:idle': true, 'on-foo': 'a', 'on:fn': () => {} }} />
+				),
+				expected = `<div on:idle on-foo="a"></div>`;
 
 			expect(rendered).to.equal(expected);
 		});

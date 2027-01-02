@@ -196,8 +196,18 @@ describe('pretty', () => {
 
 	it('should omit on* attributes', () => {
 		expect(
-			prettyRender(<div onclick="foo()" onClick="bar()" />, { jsx: false })
+			prettyRender(<div onclick="foo()" onClick="bar()" OnClIcK="baz()" />, {
+				jsx: false
+			})
 		).to.equal('<div></div>');
+	});
+
+	it('should keep attributes without a letter after `on`', () => {
+		expect(
+			prettyRender(<div {...{ 'on:idle': true, 'on-foo': 'a' }} />, {
+				jsx: false
+			})
+		).to.equal('<div on:idle on-foo="a"></div>');
 	});
 
 	it('should not render function children', () => {
